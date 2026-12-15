@@ -50,20 +50,23 @@
 </div>
 <div id="sauna">
   <div id="sBody">
-    <p class="t">Siirrä</p>
+    <p class="t">Sauna: siirrä</p>
     <label>Matka <input id="sStep" type="number" min="0.1" step="0.5" value="1"> m</label>
     <div class="pad">
       <span></span><button data-d="0,1">Pohjoiseen</button><span></span>
       <button data-d="-1,0">Länteen</button><span></span><button data-d="1,0">Itään</button>
       <span></span><button data-d="0,-1">Etelään</button><span></span>
     </div>
-    <p class="t">Käännä</p>
+    <p class="t">Sauna: käännä</p>
     <label>Kulma <input id="sDeg" type="number" min="1" step="5" value="15"> °</label>
-    <div class="rot"><button data-r="1">Vastapäivään</button><button data-r="-1">Myötäpäivään</button></div>
+    <div class="rot" id="sRot"><button data-r="1">Vastapäivään</button><button data-r="-1">Myötäpäivään</button></div>
+    <p class="t">Päärakennus: käännä</p>
+    <label>Kulma <input id="hDeg" type="number" min="1" step="5" value="15"> °</label>
+    <div class="rot" id="hRot"><button data-r="1">Vastapäivään</button><button data-r="-1">Myötäpäivään</button></div>
     <div id="sInfo"></div>
     <button id="sReset">Palauta alkuperäiseen</button>
   </div>
-  <button id="sToggle">Sauna: siirrä ja käännä</button>
+  <button id="sToggle">Rakennukset: siirrä ja käännä</button>
 </div>
 <div id="credits">Maastoaineisto ja ilmakuvat: Maanmittauslaitos, CC BY 4.0 · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia</div>
 
@@ -190,6 +193,10 @@ const saunaBox = new THREE.Box3(); saunaParts.forEach(o => saunaBox.expandByObje
 const sc0 = saunaBox.getCenter(new THREE.Vector3()); sc0.y = 0;
 const sauna = new THREE.Group(); sauna.name = "Saunarakennus"; sauna.position.copy(sc0); scene.add(sauna); sauna.updateMatrixWorld(true);
 saunaParts.forEach(o => sauna.attach(o));
+// päärakennus (kaikki muut rakennusosat): kääntöpiste katon keskellä = origo
+const talo = new THREE.Group(); talo.name = "Paarakennus"; scene.add(talo);
+const taloParts = []; gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi") && o.parent !== sauna) taloParts.push(o); });
+taloParts.forEach(o => talo.attach(o));
 const hx = (saunaBox.max.x - saunaBox.min.x) / 2, hz = (saunaBox.max.z - saunaBox.min.z) / 2;
 // maanpinta lähimaaston (2 m) ruudukosta, koordinaatit Blenderin x/y
 function ground(x, y) {
@@ -209,39 +216,52 @@ function footprintMax(ox, oy, deg) {   // korkein maa rakennuksen alla (siirto o
   return m;
 }
 const base0 = footprintMax(0, 0, 0);
-const off = { e: 0, n: 0, deg: 0 };
+const off = { e: 0, n: 0, deg: 0, talo: 0 };
 const fmt = v => Math.abs(v).toLocaleString("fi-FI", { maximumFractionDigits: 1 });
-const house = new THREE.Box3(new THREE.Vector3(-8.6, -5, -5.7), new THREE.Vector3(8.6, 10, 5.7));
+const rotTxt = d => `${fmt(d)}° ${d > 0 ? "vastapäivään" : "myötäpäivään"}`;
+function houseBox() {   // päärakennuksen räystäiden rajat (x ±8,6, y ±5,7) käännettynä, akselien suuntainen laatikko
+  const r = THREE.MathUtils.degToRad(off.talo), c = Math.cos(r), s = Math.sin(r), b = new THREE.Box3();
+  for (const [x, z] of [[-8.6, -5.7], [8.6, -5.7], [8.6, 5.7], [-8.6, 5.7]]) b.expandByPoint(new THREE.Vector3(x * c + z * s, 0, -x * s + z * c));
+  b.min.y = -5; b.max.y = 10; return b;
+}
 function placeSauna() {
   const dz = footprintMax(off.e, off.n, off.deg) - base0;
   sauna.position.set(sc0.x + off.e, dz, sc0.z - off.n);
   sauna.rotation.y = THREE.MathUtils.degToRad(off.deg);
   sauna.updateMatrixWorld(true);
+  talo.rotation.y = THREE.MathUtils.degToRad(off.talo); talo.updateMatrixWorld(true);
   const t = [];
   if (off.n) t.push(`${fmt(off.n)} m ${off.n > 0 ? "pohjoiseen" : "etelään"}`);
   if (off.e) t.push(`${fmt(off.e)} m ${off.e > 0 ? "itään" : "länteen"}`);
-  const rt = off.deg ? `Käännetty ${fmt(off.deg)}° ${off.deg > 0 ? "vastapäivään" : "myötäpäivään"}` : "";
-  const hb = new THREE.Box3().setFromObject(sauna);
+  const lines = [];
+  if (t.length) lines.push("Sauna siirretty " + t.join(", "));
+  if (off.deg) lines.push("Sauna käännetty " + rotTxt(off.deg));
+  if (off.talo) lines.push("Päärakennus käännetty " + rotTxt(off.talo));
+  if (!lines.length) lines.push("Alkuperäiset paikat");
+  const hb = new THREE.Box3().setFromObject(sauna), house = houseBox();
   const gap = Math.hypot(Math.max(0, house.min.x - hb.max.x, hb.min.x - house.max.x), Math.max(0, house.min.z - hb.max.z, hb.min.z - house.max.z));
-  document.getElementById("sInfo").innerHTML = (t.length ? "Siirretty " + t.join(", ") + (rt ? "<br>" + rt : "") : rt || "Alkuperäinen paikka") +
-    `<br>Rakennusten väli räystäistä${off.deg % 90 ? " (noin)" : ""}: ${fmt(gap)} m` + (Math.abs(dz) > 0.05 ? `<br>Korkeus maaston mukaan: ${dz > 0 ? "+" : "−"}${fmt(dz)} m` : "");
-  const any = off.e || off.n || off.deg;
-  history.replaceState(null, "", any ? `#sauna=${off.e.toFixed(1)},${off.n.toFixed(1)},${off.deg.toFixed(0)}` : location.pathname + location.search);
+  const approx = off.deg % 90 || off.talo % 90;
+  document.getElementById("sInfo").innerHTML = lines.join("<br>") +
+    `<br>Rakennusten väli räystäistä${approx ? " (noin)" : ""}: ${fmt(gap)} m` + (Math.abs(dz) > 0.05 ? `<br>Saunan korkeus maaston mukaan: ${dz > 0 ? "+" : "−"}${fmt(dz)} m` : "");
+  const h = [];
+  if (off.e || off.n || off.deg) h.push(`sauna=${off.e.toFixed(1)},${off.n.toFixed(1)},${off.deg.toFixed(0)}`);
+  if (off.talo) h.push(`talo=${off.talo.toFixed(0)}`);
+  history.replaceState(null, "", h.length ? "#" + h.join("&") : location.pathname + location.search);
 }
 const hm = location.hash.match(/sauna=(-?[\d.]+),(-?[\d.]+)(?:,(-?[\d.]+))?/);
 if (hm) { off.e = +hm[1]; off.n = +hm[2]; off.deg = +(hm[3] || 0); }
+const ht = location.hash.match(/talo=(-?[\d.]+)/);
+if (ht) off.talo = +ht[1];
 const num = id => Math.max(0, parseFloat(String(document.getElementById(id).value).replace(",", ".")) || 0);
 document.querySelectorAll("#sauna .pad button").forEach(b => b.onclick = () => {
   const st = num("sStep"), [dx, dy] = b.dataset.d.split(",").map(Number);
   off.e = Math.round((off.e + dx * st) * 10) / 10; off.n = Math.round((off.n + dy * st) * 10) / 10;
   placeSauna();
 });
-document.querySelectorAll("#sauna .rot button").forEach(b => b.onclick = () => {
-  let d = off.deg + Number(b.dataset.r) * num("sDeg");
-  d = ((d + 180) % 360 + 360) % 360 - 180;                  // -180…180
-  off.deg = Math.round(d * 10) / 10; placeSauna();
-});
-document.getElementById("sReset").onclick = () => { off.e = off.n = off.deg = 0; placeSauna(); };
+const wrap = d => Math.round((((d + 180) % 360 + 360) % 360 - 180) * 10) / 10;   // -180…180
+document.querySelectorAll("#sRot button").forEach(b => b.onclick = () => { off.deg = wrap(off.deg + Number(b.dataset.r) * num("sDeg")); placeSauna(); });
+document.querySelectorAll("#hRot button").forEach(b => b.onclick = () => { off.talo = wrap(off.talo + Number(b.dataset.r) * num("hDeg")); placeSauna(); });
+document.getElementById("sReset").onclick = () => { off.e = off.n = off.deg = off.talo = 0; placeSauna(); };
 document.getElementById("sToggle").onclick = () => document.getElementById("sauna").classList.toggle("open");
 placeSauna();
 
@@ -291,13 +311,17 @@ inst.forEach(m => { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUp
 // --- valmiit kuvakulmat
 const VIEWS = [
   ["Kamera_pihalta", "Pihalta"], ["Kamera_jarvelta", "Järveltä"],
-  ["Kamera_sisalta", "Sisältä"], ["Kamera_drooni_tunturit", "Tunturit"], ["Kamera_ilmasta", "Ilmasta"],
+  ["Kamera_sisalta", "Sisältä"], ["Kamera_saunasta", "Saunasta"], ["Kamera_drooni_tunturit", "Tunturit"], ["Kamera_ilmasta", "Ilmasta"],
 ];
 const box = document.getElementById("views"); let anim = null;
 function goTo(key, instant) {
   const c = kam.kamerat[key];
-  const p = B(...c.pos), f = B(...c.fwd).normalize();
-  const d = key === "Kamera_sisalta" ? 1.5 : Math.max(20, -p.dot(f));
+  let p = B(...c.pos), f = B(...c.fwd).normalize();
+  // sisäkamerat seuraavat rakennusta, jos sitä on siirretty tai käännetty
+  if (key === "Kamera_sisalta") { p = talo.localToWorld(p); f.applyQuaternion(talo.quaternion); }
+  if (key === "Kamera_saunasta") { p = sauna.localToWorld(p.sub(sc0)); f.applyQuaternion(sauna.quaternion); }
+  const inside = key === "Kamera_sisalta" || key === "Kamera_saunasta";
+  const d = inside ? 1.5 : Math.max(20, -p.dot(f));
   const t = p.clone().addScaledVector(f, d);
   [...box.children].forEach(b => b.classList.toggle("on", b.dataset.k === key));
   if (instant) { camera.position.copy(p); controls.target.copy(t); camera.fov = c.fov; camera.updateProjectionMatrix(); return; }
