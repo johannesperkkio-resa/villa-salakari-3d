@@ -15,17 +15,22 @@
     background: rgba(255,255,255,.82); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); }
   .views button.on { background: #1d2329; color: #fff; }
   #hint { margin-top: 8px; font-size: 12px; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.5); }
-  #credits { position: fixed; bottom: 8px; left: 12px; right: 250px; font-size: 11px; color: rgba(255,255,255,.92); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
-  #sauna { position: fixed; right: 12px; bottom: 12px; width: 218px; padding: 12px; border-radius: 14px; font-size: 13px;
-    background: rgba(255,255,255,.85); backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
-  #sauna b { display: block; font-size: 14px; margin-bottom: 8px; }
-  #sauna label { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
-  #sauna input { width: 64px; padding: 5px 6px; border: 1px solid #c5ccd3; border-radius: 8px; font: inherit; }
-  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
-  .pad button, #sReset { border: 0; border-radius: 8px; padding: 7px 0; font: inherit; font-size: 12px; cursor: pointer; background: #1d2329; color: #fff; }
+  #credits { position: fixed; bottom: 8px; left: 12px; right: 150px; font-size: 11px; color: rgba(255,255,255,.92); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  #sauna { position: fixed; right: 12px; bottom: 12px; width: 230px; font-size: 13px; }
+  #sToggle { display: block; margin-left: auto; border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer;
+    background: rgba(255,255,255,.85); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+  #sauna.open #sToggle { background: #1d2329; color: #fff; }
+  #sBody { display: none; margin-bottom: 8px; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.88); backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+  #sauna.open #sBody { display: block; }
+  #sBody .t { font-weight: 650; margin: 0 0 6px; }
+  #sBody label { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  #sBody input { width: 64px; padding: 5px 6px; border: 1px solid #c5ccd3; border-radius: 8px; font: inherit; }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 10px; }
+  .rot { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 10px; }
+  .pad button, .rot button, #sReset { border: 0; border-radius: 8px; padding: 7px 0; font: inherit; font-size: 12px; cursor: pointer; background: #1d2329; color: #fff; }
   #sReset { width: 100%; background: #e3e7eb; color: #1d2329; }
   #sInfo { margin-bottom: 8px; line-height: 1.35; min-height: 5.4em; }
-  @media (max-width: 600px) { #credits { right: 12px; bottom: 4px; font-size: 9px; } #sauna { bottom: 34px; width: 190px; padding: 10px; } }
+  @media (max-width: 600px) { #credits { right: 12px; bottom: 4px; font-size: 9px; } #sauna { bottom: 30px; width: 200px; } #sBody { padding: 10px; } }
   #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #b9c7d6; font-size: 15px; transition: opacity .6s; }
   #loading.done { opacity: 0; pointer-events: none; }
 </style>
@@ -44,15 +49,21 @@
   <div id="hint">Vedä: pyöritä · Rulla tai nipistys: zoomaa · Oikea painike tai kaksi sormea: siirrä</div>
 </div>
 <div id="sauna">
-  <b>Siirrä saunaa</b>
-  <label>Matka <input id="sStep" type="number" min="0.1" step="0.5" value="1"> m</label>
-  <div class="pad">
-    <span></span><button data-d="0,1">Pohjoiseen</button><span></span>
-    <button data-d="-1,0">Länteen</button><span></span><button data-d="1,0">Itään</button>
-    <span></span><button data-d="0,-1">Etelään</button><span></span>
+  <div id="sBody">
+    <p class="t">Siirrä</p>
+    <label>Matka <input id="sStep" type="number" min="0.1" step="0.5" value="1"> m</label>
+    <div class="pad">
+      <span></span><button data-d="0,1">Pohjoiseen</button><span></span>
+      <button data-d="-1,0">Länteen</button><span></span><button data-d="1,0">Itään</button>
+      <span></span><button data-d="0,-1">Etelään</button><span></span>
+    </div>
+    <p class="t">Käännä</p>
+    <label>Kulma <input id="sDeg" type="number" min="1" step="5" value="15"> °</label>
+    <div class="rot"><button data-r="1">Vastapäivään</button><button data-r="-1">Myötäpäivään</button></div>
+    <div id="sInfo"></div>
+    <button id="sReset">Palauta alkuperäiseen</button>
   </div>
-  <div id="sInfo"></div>
-  <button id="sReset">Palauta alkuperäiseen paikkaan</button>
+  <button id="sToggle">Sauna: siirrä ja käännä</button>
 </div>
 <div id="credits">Maastoaineisto ja ilmakuvat: Maanmittauslaitos, CC BY 4.0 · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia</div>
 
@@ -171,13 +182,15 @@ gltf.scene.traverse(o => {
 });
 scene.add(gltf.scene);
 
-// --- saunarakennus: kerätään omaksi ryhmäksi (kaikki osat yli 12 m päärakennuksesta etelään)
-const sauna = new THREE.Group(); sauna.name = "Saunarakennus"; scene.add(sauna);
+// --- saunarakennus: kerätään omaksi ryhmäksi, jonka origo on rakennuksen keskellä (kääntöpiste)
 const bb = new THREE.Box3(), cc = new THREE.Vector3(), saunaParts = [];
 gltf.scene.updateMatrixWorld(true);
 gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi")) { bb.setFromObject(o).getCenter(cc); if (cc.z > 12) saunaParts.push(o); } });
+const saunaBox = new THREE.Box3(); saunaParts.forEach(o => saunaBox.expandByObject(o));
+const sc0 = saunaBox.getCenter(new THREE.Vector3()); sc0.y = 0;
+const sauna = new THREE.Group(); sauna.name = "Saunarakennus"; sauna.position.copy(sc0); scene.add(sauna); sauna.updateMatrixWorld(true);
 saunaParts.forEach(o => sauna.attach(o));
-const saunaBox = new THREE.Box3().setFromObject(sauna);
+const hx = (saunaBox.max.x - saunaBox.min.x) / 2, hz = (saunaBox.max.z - saunaBox.min.z) / 2;
 // maanpinta lähimaaston (2 m) ruudukosta, koordinaatit Blenderin x/y
 function ground(x, y) {
   const { nx, ny, x0, y0, dx } = T1.m;
@@ -185,41 +198,53 @@ function ground(x, y) {
   const i = Math.floor(fi), j = Math.floor(fj), u = fi - i, v = fj - j, z = T1.z;
   return (z[j * nx + i] * (1 - u) + z[j * nx + i + 1] * u) * (1 - v) + (z[(j + 1) * nx + i] * (1 - u) + z[(j + 1) * nx + i + 1] * u) * v;
 }
-function footprintMax(ox, oy) {        // korkein maa rakennuksen alla, kun siirto on (ox, oy) m itään/pohjoiseen
+function footprintMax(ox, oy, deg) {   // korkein maa rakennuksen alla (siirto ox itään, oy pohjoiseen, kierto deg)
+  const r = THREE.MathUtils.degToRad(deg), c = Math.cos(r), s = Math.sin(r);
   let m = -1e9;
   for (let a = 0; a <= 4; a++) for (let b = 0; b <= 4; b++) {
-    const x = saunaBox.min.x + (saunaBox.max.x - saunaBox.min.x) * a / 4 + ox;
-    const y = -(saunaBox.min.z + (saunaBox.max.z - saunaBox.min.z) * b / 4) + oy;
-    m = Math.max(m, ground(x, y));
+    const lx = -hx + 2 * hx * a / 4, lz = -hz + 2 * hz * b / 4;      // three: x itään, z etelään
+    const wx = sc0.x + lx * c + lz * s, wz = sc0.z - lx * s + lz * c;
+    m = Math.max(m, ground(wx + ox, -wz + oy));
   }
   return m;
 }
-const base0 = footprintMax(0, 0);
-const off = { e: 0, n: 0 };
+const base0 = footprintMax(0, 0, 0);
+const off = { e: 0, n: 0, deg: 0 };
 const fmt = v => Math.abs(v).toLocaleString("fi-FI", { maximumFractionDigits: 1 });
+const house = new THREE.Box3(new THREE.Vector3(-8.6, -5, -5.7), new THREE.Vector3(8.6, 10, 5.7));
 function placeSauna() {
-  const dz = footprintMax(off.e, off.n) - base0;
-  sauna.position.set(off.e, dz, -off.n);
+  const dz = footprintMax(off.e, off.n, off.deg) - base0;
+  sauna.position.set(sc0.x + off.e, dz, sc0.z - off.n);
+  sauna.rotation.y = THREE.MathUtils.degToRad(off.deg);
+  sauna.updateMatrixWorld(true);
   const t = [];
   if (off.n) t.push(`${fmt(off.n)} m ${off.n > 0 ? "pohjoiseen" : "etelään"}`);
   if (off.e) t.push(`${fmt(off.e)} m ${off.e > 0 ? "itään" : "länteen"}`);
+  const rt = off.deg ? `Käännetty ${fmt(off.deg)}° ${off.deg > 0 ? "vastapäivään" : "myötäpäivään"}` : "";
   const hb = new THREE.Box3().setFromObject(sauna);
-  const house = new THREE.Box3(new THREE.Vector3(-8.6, -5, -5.7), new THREE.Vector3(8.6, 10, 5.7));
   const gap = Math.hypot(Math.max(0, house.min.x - hb.max.x, hb.min.x - house.max.x), Math.max(0, house.min.z - hb.max.z, hb.min.z - house.max.z));
-  document.getElementById("sInfo").innerHTML = (t.length ? "Siirretty " + t.join(", ") : "Alkuperäinen paikka") +
-    `<br>Rakennusten väli räystäistä mitattuna: ${fmt(gap)} m` + (Math.abs(dz) > 0.05 ? `<br>Korkeus maaston mukaan: ${dz > 0 ? "+" : "−"}${fmt(dz)} m` : "");
-  history.replaceState(null, "", off.e || off.n ? `#sauna=${off.e.toFixed(1)},${off.n.toFixed(1)}` : location.pathname);
+  document.getElementById("sInfo").innerHTML = (t.length ? "Siirretty " + t.join(", ") + (rt ? "<br>" + rt : "") : rt || "Alkuperäinen paikka") +
+    `<br>Rakennusten väli räystäistä${off.deg % 90 ? " (noin)" : ""}: ${fmt(gap)} m` + (Math.abs(dz) > 0.05 ? `<br>Korkeus maaston mukaan: ${dz > 0 ? "+" : "−"}${fmt(dz)} m` : "");
+  const any = off.e || off.n || off.deg;
+  history.replaceState(null, "", any ? `#sauna=${off.e.toFixed(1)},${off.n.toFixed(1)},${off.deg.toFixed(0)}` : location.pathname + location.search);
 }
-const hm = location.hash.match(/sauna=(-?[\d.]+),(-?[\d.]+)/);
-if (hm) { off.e = +hm[1]; off.n = +hm[2]; }
+const hm = location.hash.match(/sauna=(-?[\d.]+),(-?[\d.]+)(?:,(-?[\d.]+))?/);
+if (hm) { off.e = +hm[1]; off.n = +hm[2]; off.deg = +(hm[3] || 0); }
+const num = id => Math.max(0, parseFloat(String(document.getElementById(id).value).replace(",", ".")) || 0);
 document.querySelectorAll("#sauna .pad button").forEach(b => b.onclick = () => {
-  const st = Math.max(0, parseFloat(String(document.getElementById("sStep").value).replace(",", ".")) || 0);
-  const [dx, dy] = b.dataset.d.split(",").map(Number);
+  const st = num("sStep"), [dx, dy] = b.dataset.d.split(",").map(Number);
   off.e = Math.round((off.e + dx * st) * 10) / 10; off.n = Math.round((off.n + dy * st) * 10) / 10;
   placeSauna();
 });
-document.getElementById("sReset").onclick = () => { off.e = off.n = 0; placeSauna(); };
+document.querySelectorAll("#sauna .rot button").forEach(b => b.onclick = () => {
+  let d = off.deg + Number(b.dataset.r) * num("sDeg");
+  d = ((d + 180) % 360 + 360) % 360 - 180;                  // -180…180
+  off.deg = Math.round(d * 10) / 10; placeSauna();
+});
+document.getElementById("sReset").onclick = () => { off.e = off.n = off.deg = 0; placeSauna(); };
+document.getElementById("sToggle").onclick = () => document.getElementById("sauna").classList.toggle("open");
 placeSauna();
+
 
 // --- puut: kolme lajia instansseina (mänty, kuusi, koivu), korkeus 1 m skaalataan
 function part(geo, color, tx = 0, ty = 0, tz = 0, sx = 1, sy = 1, sz = 1) {
