@@ -46,6 +46,7 @@
 <div id="ui">
   <h1>Villa Salakari</h1>
   <div class="views" id="views"></div>
+  <div class="views" id="toggles" style="margin-top:6px"><button id="tToggle">Tonttirajat</button></div>
   <div id="hint">Vedä: pyöritä · Rulla tai nipistys: zoomaa · Oikea painike tai kaksi sormea: siirrä</div>
 </div>
 <div id="sauna">
@@ -68,7 +69,7 @@
   </div>
   <button id="sToggle">Rakennukset: siirrä ja käännä</button>
 </div>
-<div id="credits">Maastoaineisto ja ilmakuvat: Maanmittauslaitos, CC BY 4.0 · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia</div>
+<div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat suuntaa-antavia, eivät virallisia · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia</div>
 
 <script type="module">
 import * as THREE from "three";
@@ -155,7 +156,7 @@ async function terrain(name, hole, shadows) {
   const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, color: 0x8c8c86, roughness: 0.97, metalness: 0, envMapIntensity: 0.3 }));
   mesh.receiveShadow = shadows; mesh.name = name;
   scene.add(mesh);
-  return { m, z };
+  return { m, z, mesh };
 }
 const shrink = (e, s) => [e[0] + s, e[1] - s, e[2] + s, e[3] - s];
 const [T1] = await Promise.all([
@@ -163,6 +164,23 @@ const [T1] = await Promise.all([
   terrain("t2", shrink(maasto.t1.ext, 3), false),
   terrain("t3", shrink(maasto.t2.ext, 20), false),
 ]);
+
+// --- kiinteistörajat (MML kiinteistöjaotus, 0,5 m kuva): läpinäkyvä kerros lähimaaston päällä, oma tontti korostettuna
+const tr = await fetch("data/tonttirajat.json").then(r => r.json());
+const trTex = await texLoader.loadAsync("data/tonttirajat.png");
+trTex.colorSpace = THREE.SRGBColorSpace; trTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+trTex.wrapS = trTex.wrapT = THREE.ClampToEdgeWrapping;
+const rg = T1.mesh.geometry.clone(), rp = rg.attributes.position, ruv = new Float32Array(rp.count * 2), e = tr.ext;
+for (let i = 0; i < rp.count; i++) {
+  const x = rp.getX(i), y = -rp.getZ(i);
+  ruv[2 * i] = (x - e[0]) / (e[1] - e[0]); ruv[2 * i + 1] = (y - e[2]) / (e[3] - e[2]);
+  rp.setY(i, rp.getY(i) + 0.25);           // hieman maan yläpuolelle, ettei kerros välky
+}
+rg.setAttribute("uv", new THREE.BufferAttribute(ruv, 2));
+const rajat = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ map: trTex, transparent: true, depthWrite: false, toneMapped: false }));
+rajat.renderOrder = 2; rajat.visible = false; rajat.name = "Tonttirajat"; scene.add(rajat);
+const tBtn = document.getElementById("tToggle");
+tBtn.onclick = () => { rajat.visible = !rajat.visible; tBtn.classList.toggle("on", rajat.visible); };
 
 // --- talo, sauna ja järvi (arkkitehdin IFC-malli Blenderin kautta)
 const draco = new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
