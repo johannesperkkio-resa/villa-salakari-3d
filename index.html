@@ -62,7 +62,7 @@ const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.3, 30
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.maxPolarAngle = THREE.MathUtils.degToRad(88);
-controls.minDistance = 3; controls.maxDistance = 8000;
+controls.minDistance = 0.5; controls.maxDistance = 8000;
 
 const [kam, maasto] = await Promise.all([
   fetch("data/kamerat.json").then(r => r.json()),
@@ -144,7 +144,7 @@ gltf.scene.traverse(o => {
   if (mat.name === "Katto_musta_saumapelti") { mat.color.setRGB(0.016, 0.016, 0.018, THREE.LinearSRGBColorSpace); mat.envMapIntensity = 0.6; }
   if (mat.name === "Karmit_musta") mat.envMapIntensity = 0.3;
   if (mat.transmission > 0) {
-    o.material = new THREE.MeshPhysicalMaterial({ color: 0x223038, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.55, envMapIntensity: 1.5 });
+    o.material = new THREE.MeshPhysicalMaterial({ color: 0x9fb4bd, roughness: 0.02, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.0, depthWrite: false });
     o.castShadow = false;
   }
 });
@@ -195,13 +195,13 @@ inst.forEach(m => { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUp
 // --- valmiit kuvakulmat
 const VIEWS = [
   ["Kamera_pihalta", "Pihalta"], ["Kamera_jarvelta", "Järveltä"],
-  ["Kamera_drooni_tunturit", "Tunturit"], ["Kamera_ilmasta", "Ilmasta"],
+  ["Kamera_sisalta", "Sisältä"], ["Kamera_drooni_tunturit", "Tunturit"], ["Kamera_ilmasta", "Ilmasta"],
 ];
 const box = document.getElementById("views"); let anim = null;
 function goTo(key, instant) {
   const c = kam.kamerat[key];
   const p = B(...c.pos), f = B(...c.fwd).normalize();
-  const d = Math.max(20, -p.dot(f));
+  const d = key === "Kamera_sisalta" ? 1.5 : Math.max(20, -p.dot(f));
   const t = p.clone().addScaledVector(f, d);
   [...box.children].forEach(b => b.classList.toggle("on", b.dataset.k === key));
   if (instant) { camera.position.copy(p); controls.target.copy(t); camera.fov = c.fov; camera.updateProjectionMatrix(); return; }
