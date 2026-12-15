@@ -1,0 +1,28 @@
+{
+ "ruutu": 256,
+ "sarakkeet": 8,
+ "rivit": 12,
+ "atsimuutit": [
+  0.0,
+  45.0,
+  90.0,
+  135.0,
+  180.0,
+  225.0,
+  270.0,
+  315.0
+ ],
+ "korkeudet": [
+  8.0,
+  45.0
+ ],
+ "lajit": [
+  "manty",
+  "kuusi",
+  "koivu"
+ ],
+ "muunnelmat": 2,
+ "scale": 1.25,
+ "base": 0.05,
+ "lahde": "Poly Haven pine_tree_01, fir_tree_01 (CC0); koivu proseduraalinen"
+}

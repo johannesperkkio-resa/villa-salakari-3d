@@ -169,6 +169,28 @@ const [T1] = await Promise.all([
   terrain("t3", shrink(maasto.t2.ext, 20), false),
 ]);
 
+// --- metsänpohjan yksityiskohta (Poly Haven forest_floor, CC0) ilmakuvan päälle lähellä katsojaa, kahdessa mittakaavassa
+const ffTex = await texLoader.loadAsync("data/metsanpohja.jpg").catch(() => null);
+if (ffTex) {
+  ffTex.wrapS = ffTex.wrapT = THREE.RepeatWrapping; ffTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  T1.mesh.material.onBeforeCompile = sh => {
+    sh.uniforms.tFF = { value: ffTex };
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vWP;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWP = (modelMatrix * vec4(position, 1.0)).xyz;");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vWP;\nuniform sampler2D tFF;")
+      .replace("#include <map_fragment>", `#include <map_fragment>
+        float ffW = 1.0 - smoothstep(15.0, 110.0, distance(cameraPosition, vWP));
+        if (ffW > 0.0) {
+          vec2 fp = vWP.xz;
+          float fa = texture2D(tFF, fp / 2.5).r;
+          float fb = texture2D(tFF, mat2(0.77, -0.64, 0.64, 0.77) * fp / 7.3).r;
+          float fn = texture2D(tFF, fp / 53.0).r;
+          diffuseColor.rgb *= 1.0 + (mix(fa, fb, smoothstep(0.35, 0.65, fn)) - 0.5) * 1.1 * ffW;
+        }`);
+  };
+  T1.mesh.material.needsUpdate = true;
+}
+
 // --- kiinteistörajat (MML kiinteistöjaotus, 0,5 m kuva): läpinäkyvä kerros lähimaaston päällä, oma tontti korostettuna
 const tr = await fetch("data/tonttirajat.json").then(r => r.json());
 const trTex = await texLoader.loadAsync("data/tonttirajat.png");
@@ -200,6 +222,7 @@ gltf.scene.traverse(o => {
   if (mat.name === "Ulkoverhous_musta_puu") { mat.color.setRGB(0.012, 0.012, 0.012, THREE.LinearSRGBColorSpace); mat.roughness = 0.8; mat.envMapIntensity = 0.25; }
   if (mat.name === "Katto_musta_saumapelti") { mat.color.setRGB(0.016, 0.016, 0.018, THREE.LinearSRGBColorSpace); mat.envMapIntensity = 0.6; }
   if (mat.name === "Karmit_musta") mat.envMapIntensity = 0.3;
+  if (mat.name === "Naapuri_lasi") { mat.envMapIntensity = 0.45; mat.roughness = 0.12; }
   if (mat.transmission > 0) {
     o.material = new THREE.MeshPhysicalMaterial({ color: 0x9fb4bd, roughness: 0.02, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.0, depthWrite: false });
     o.castShadow = false;
@@ -239,6 +262,66 @@ function footprintMax(ox, oy, deg) {   // korkein maa rakennuksen alla (siirto o
   }
   return m;
 }
+// --- pintatekstuurit (Blenderissä proseduraalisesti lasketut) ja valmiiksi laskettu taivasvalo (aoMap, uv-kanava 1)
+const loadT = (f, srgb) => texLoader.loadAsync("data/" + f).then(t => {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; }).catch(() => null);
+const loadAO = f => texLoader.loadAsync("data/" + f).then(t => { t.flipY = false; return t; }).catch(() => null);
+const [tVN, tVC, tPN, tTC, tTN, aoTalo, aoSauna] = await Promise.all([
+  loadT("verhous_n.png"), loadT("verhous_c.jpg"), loadT("pelti_n.png"), loadT("terassi_c.jpg", true), loadT("terassi_n.png"),
+  loadAO("valo_talo.jpg"), loadAO("valo_sauna.jpg")]);
+const SURF = { Ulkoverhous_musta_puu: [0, tVN, tVC], Katto_musta_saumapelti: [1, tPN, null], Terassi_vaalea_puu: [2, tTN, tTC] };
+function surface(mat, vertical) {
+  const sdef = SURF[mat.name]; if (!sdef || !sdef[1]) return;
+  const [kind, tN, tC] = sdef;
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, { tN: { value: tN }, tC: { value: tC || tN }, uKind: { value: kind }, uVert: { value: vertical ? 1 : 0 } });
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vOP; varying vec3 vON;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvOP = position; vON = normal;");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
+        varying vec3 vOP; varying vec3 vON; uniform sampler2D tN; uniform sampler2D tC; uniform float uKind; uniform float uVert;
+        uniform mat3 normalMatrix;`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        vec3 sN0 = normalize(vON); vec3 sPert = vec3(0.0); bool sUse = false;
+        if (uKind < 0.5 && abs(sN0.y) < 0.6) {                       // ulkoverhous: laudoitus 0,145 m
+          vec3 sT = normalize(vec3(sN0.z, 0.0, -sN0.x)); vec3 sU = vec3(0.0, 1.0, 0.0);
+          vec2 st = uVert > 0.5 ? vec2(vOP.y, dot(vOP, sT)) / 0.58 : vec2(dot(vOP, sT), vOP.y) / 0.58;
+          vec3 tn = texture2D(tN, st).xyz * 2.0 - 1.0;
+          sPert = uVert > 0.5 ? sU * tn.x + sT * tn.y : sT * tn.x + sU * tn.y; sUse = true;
+          diffuseColor.rgb *= texture2D(tC, st).r * 2.0;
+        } else if (uKind > 0.5 && uKind < 1.5 && sN0.y > 0.2) {       // konesaumattu pelti: saumat 0,55 m lappeen suuntaan
+          vec3 sT = normalize(vec3(sN0.z, 0.0, -sN0.x)); vec3 sB = normalize(cross(sN0, sT));
+          vec2 st = vec2(dot(vOP, sT) / 1.10, dot(vOP, sB) / 0.55);
+          vec3 tn = texture2D(tN, st).xyz * 2.0 - 1.0; sPert = sT * tn.x + sB * tn.y; sUse = true;
+        } else if (uKind > 1.5 && sN0.y > 0.6) {                       // terassi: laudat 0,12 m
+          vec2 st = vec2(vOP.x, vOP.z) / 0.96;
+          vec3 tn = texture2D(tN, st).xyz * 2.0 - 1.0; sPert = vec3(1.0, 0.0, 0.0) * tn.x + vec3(0.0, 0.0, 1.0) * tn.y; sUse = true;
+          diffuseColor.rgb = texture2D(tC, st).rgb;
+        }`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        if (sUse) normal = normalize(normalMatrix * normalize(sN0 + sPert * 0.9));`);
+  };
+  mat.customProgramCacheKey = () => "surf" + kind + (vertical ? "v" : "h");
+}
+const matCache = new Map();
+function dress(o, group) {
+  if (!o.isMesh || o.material.transparent) return;
+  const ao = group === "talo" ? aoTalo : group === "sauna" ? aoSauna : null;
+  const ch = o.geometry.attributes.uv1 ? 1 : (o.geometry.attributes.uv ? 0 : -1);   // IFC-mallissa ei omia UV:ita: valokartta on kanava 0
+  const key = o.material.name + "|" + group + "|" + ch;
+  if (!matCache.has(key)) {
+    const m = o.material.clone();
+    surface(m, group === "naapuri");
+    // karmit ovat ohuita ja tummia: valokartta näkyisi niissä laikkuina, joten ne jätetään pois
+    if (ao && ch >= 0 && m.name !== "Karmit_musta") { const t = ao.clone(); t.channel = ch; m.aoMap = t; m.aoMapIntensity = 1.0; }
+    // kalusteilla ei ole valokarttaa (laikukas): sisätilan epäsuora valo himmennetään likimäärin
+    if (ao && ch < 0) m.envMapIntensity = (m.envMapIntensity ?? 1) * 0.35;
+    matCache.set(key, m);
+  }
+  o.material = matCache.get(key);
+}
+sauna.traverse(o => dress(o, "sauna")); talo.traverse(o => dress(o, "talo"));
+gltf.scene.traverse(o => { if (isNeighbour(o)) dress(o, "naapuri"); });
+
 const base0 = footprintMax(0, 0, 0);
 const off = { e: 0, n: 0, deg: 0, talo: 0 };
 const fmt = v => Math.abs(v).toLocaleString("fi-FI", { maximumFractionDigits: 1 });
@@ -319,7 +402,68 @@ function birch() {
   return mergeGeometries(p);
 }
 const puut = new Float32Array(await fetch("data/puut.bin").then(r => r.arrayBuffer()));
-const N = puut.length / 6, geos = [pine(), spruce(), birch()];
+const N = puut.length / 6;
+// --- puut: impostorit (Blenderissä kuvatut Poly Haven -mänty ja -kuusi sekä koivu), katsojaa kohti kääntyvät tasot
+async function impostorTrees(puut, N) {
+  const info = await fetch("data/puut_atlas.json").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (!info) return false;
+  const [tCol, tAlpha] = await Promise.all([texLoader.loadAsync("data/puut_vari.jpg"), texLoader.loadAsync("data/puut_alfa.png")]);
+  tCol.colorSpace = THREE.SRGBColorSpace;
+  for (const t of [tCol, tAlpha]) { t.anisotropy = 4; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; }
+  const quad = new THREE.PlaneGeometry(1, 1); quad.translate(0, 0.5 - info.base, 0);   // tyvi y = 0
+  const cols = info.sarakkeet, rows = info.rivit, vpl = info.muunnelmat;               // muunnelmia per laji
+  // yhteinen verteksimuunnos: taso kääntyy kameraa (tai varjopassissa valoa) kohti, kuvaruutu valitaan suunnan mukaan
+  const hook = (shader, sp) => {
+    shader.uniforms.uSp = { value: sp };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>
+        uniform float uSp; attribute float aVar;
+        varying vec2 vAtlasUv;`)
+      .replace("#include <uv_vertex>", `#include <uv_vertex>
+        vec3 ip = vec3(instanceMatrix[3]); float hs = length(instanceMatrix[0].xyz);
+        vec3 dc = normalize(cameraPosition - ip);
+        vec3 rgt = vec3(dc.z, 0.0, -dc.x); float rl = length(rgt); rgt = rl > 1e-4 ? rgt / rl : vec3(1.0, 0.0, 0.0);
+        vec3 upc = cross(dc, rgt);
+        float az = atan(dc.x, -dc.z); if (az < 0.0) az += 6.2831853;
+        float col = mod(floor(az / 6.2831853 * ${cols.toFixed(1)} + 0.5), ${cols.toFixed(1)});
+        float el = asin(clamp(dc.y, -1.0, 1.0));
+        float row = (uSp * ${vpl.toFixed(1)} + aVar) * 2.0 + (el > 0.4625 ? 1.0 : 0.0);
+        vAtlasUv = vec2((col + uv.x) / ${cols.toFixed(1)}, 1.0 - (row + 1.0 - uv.y) / ${rows.toFixed(1)});
+        vec3 wpos = ip + (rgt * position.x + upc * position.y) * ${info.scale.toFixed(3)} * hs;`)
+      .replace("#include <project_vertex>", `vec4 mvPosition = viewMatrix * vec4(wpos, 1.0); gl_Position = projectionMatrix * mvPosition;`)
+      .replace("#include <worldpos_vertex>", `vec4 worldPosition = vec4(wpos, 1.0);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec2 vAtlasUv;`)
+      .replace("#include <map_fragment>", `diffuseColor *= texture2D(map, vAtlasUv);`)
+      .replace("#include <alphamap_fragment>", `diffuseColor.a *= texture2D(alphaMap, vAtlasUv).g;`);
+  };
+  const counts = [0, 0, 0]; for (let k = 0; k < N; k++) counts[puut[6 * k + 5]]++;
+  const fill = [0, 0, 0], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), tint = new THREE.Color();
+  const meshes = [0, 1, 2].map(sp => {
+    const g = quad.clone();
+    g.setAttribute("aVar", new THREE.InstancedBufferAttribute(new Float32Array(counts[sp]), 1));
+    const mat = new THREE.MeshBasicMaterial({ map: tCol, alphaMap: tAlpha, alphaTest: 0.5, side: THREE.DoubleSide, toneMapped: false });
+    mat.onBeforeCompile = s => hook(s, sp); mat.customProgramCacheKey = () => "imp" + sp;
+    const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaMap: tAlpha, alphaTest: 0.5, side: THREE.DoubleSide });
+    dm.onBeforeCompile = s => hook(s, sp); dm.customProgramCacheKey = () => "impd" + sp;
+    const m = new THREE.InstancedMesh(g, mat, counts[sp]); m.customDepthMaterial = dm;
+    m.castShadow = true; m.frustumCulled = false; m.name = "Puut_" + ["manty", "kuusi", "koivu"][sp];
+    scene.add(m); return m;
+  });
+  for (let k = 0; k < N; k++) {
+    const [x, y, z, h, rot, sp] = puut.subarray(6 * k, 6 * k + 6);
+    S.setScalar(h); M.compose(B(x, y, z), Q, S);
+    const i = fill[sp]++; meshes[sp].setMatrixAt(i, M);
+    meshes[sp].geometry.attributes.aVar.array[i] = (k * 2654435761 % 4294967296) / 4294967296 < 0.5 ? 0 : 1;
+    const v = 0.85 + 0.3 * ((k * 7919) % 97) / 97; meshes[sp].setColorAt(i, tint.setRGB(v, v, v));
+  }
+  meshes.forEach(m => { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.geometry.attributes.aVar.needsUpdate = true; });
+  return true;
+}
+
+if (!(await impostorTrees(puut, N))) {   // varalla: vanhat yksinkertaiset mallit
+const geos = [pine(), spruce(), birch()];
 const counts = [0, 0, 0]; for (let k = 0; k < N; k++) counts[puut[6 * k + 5]]++;
 const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.5 });
 const inst = geos.map((g, s) => { const m = new THREE.InstancedMesh(g, treeMat, counts[s]); m.castShadow = true; m.receiveShadow = true; scene.add(m); return m; });
@@ -332,6 +476,7 @@ for (let k = 0; k < N; k++) {
   const v = 0.8 + 0.4 * ((k * 7919) % 97) / 97; inst[s].setColorAt(i, tint.setRGB(v, v, v * 0.95));
 }
 inst.forEach(m => { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); });
+}
 
 // --- valmiit kuvakulmat
 const VIEWS = [
