@@ -15,7 +15,17 @@
     background: rgba(255,255,255,.82); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); }
   .views button.on { background: #1d2329; color: #fff; }
   #hint { margin-top: 8px; font-size: 12px; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.5); }
-  #credits { position: fixed; bottom: 8px; left: 12px; right: 12px; font-size: 11px; color: rgba(255,255,255,.92); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  #credits { position: fixed; bottom: 8px; left: 12px; right: 250px; font-size: 11px; color: rgba(255,255,255,.92); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  #sauna { position: fixed; right: 12px; bottom: 12px; width: 218px; padding: 12px; border-radius: 14px; font-size: 13px;
+    background: rgba(255,255,255,.85); backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+  #sauna b { display: block; font-size: 14px; margin-bottom: 8px; }
+  #sauna label { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+  #sauna input { width: 64px; padding: 5px 6px; border: 1px solid #c5ccd3; border-radius: 8px; font: inherit; }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
+  .pad button, #sReset { border: 0; border-radius: 8px; padding: 7px 0; font: inherit; font-size: 12px; cursor: pointer; background: #1d2329; color: #fff; }
+  #sReset { width: 100%; background: #e3e7eb; color: #1d2329; }
+  #sInfo { margin-bottom: 8px; line-height: 1.35; min-height: 5.4em; }
+  @media (max-width: 600px) { #credits { right: 12px; bottom: 4px; font-size: 9px; } #sauna { bottom: 34px; width: 190px; padding: 10px; } }
   #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #b9c7d6; font-size: 15px; transition: opacity .6s; }
   #loading.done { opacity: 0; pointer-events: none; }
 </style>
@@ -32,6 +42,17 @@
   <h1>Villa Salakari</h1>
   <div class="views" id="views"></div>
   <div id="hint">Vedä: pyöritä · Rulla tai nipistys: zoomaa · Oikea painike tai kaksi sormea: siirrä</div>
+</div>
+<div id="sauna">
+  <b>Siirrä saunaa</b>
+  <label>Matka <input id="sStep" type="number" min="0.1" step="0.5" value="1"> m</label>
+  <div class="pad">
+    <span></span><button data-d="0,1">Pohjoiseen</button><span></span>
+    <button data-d="-1,0">Länteen</button><span></span><button data-d="1,0">Itään</button>
+    <span></span><button data-d="0,-1">Etelään</button><span></span>
+  </div>
+  <div id="sInfo"></div>
+  <button id="sReset">Palauta alkuperäiseen paikkaan</button>
 </div>
 <div id="credits">Maastoaineisto ja ilmakuvat: Maanmittauslaitos, CC BY 4.0 · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia</div>
 
@@ -149,6 +170,56 @@ gltf.scene.traverse(o => {
   }
 });
 scene.add(gltf.scene);
+
+// --- saunarakennus: kerätään omaksi ryhmäksi (kaikki osat yli 12 m päärakennuksesta etelään)
+const sauna = new THREE.Group(); sauna.name = "Saunarakennus"; scene.add(sauna);
+const bb = new THREE.Box3(), cc = new THREE.Vector3(), saunaParts = [];
+gltf.scene.updateMatrixWorld(true);
+gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi")) { bb.setFromObject(o).getCenter(cc); if (cc.z > 12) saunaParts.push(o); } });
+saunaParts.forEach(o => sauna.attach(o));
+const saunaBox = new THREE.Box3().setFromObject(sauna);
+// maanpinta lähimaaston (2 m) ruudukosta, koordinaatit Blenderin x/y
+function ground(x, y) {
+  const { nx, ny, x0, y0, dx } = T1.m;
+  const fi = Math.min(nx - 1.001, Math.max(0, (x - x0) / dx)), fj = Math.min(ny - 1.001, Math.max(0, (y0 - y) / dx));
+  const i = Math.floor(fi), j = Math.floor(fj), u = fi - i, v = fj - j, z = T1.z;
+  return (z[j * nx + i] * (1 - u) + z[j * nx + i + 1] * u) * (1 - v) + (z[(j + 1) * nx + i] * (1 - u) + z[(j + 1) * nx + i + 1] * u) * v;
+}
+function footprintMax(ox, oy) {        // korkein maa rakennuksen alla, kun siirto on (ox, oy) m itään/pohjoiseen
+  let m = -1e9;
+  for (let a = 0; a <= 4; a++) for (let b = 0; b <= 4; b++) {
+    const x = saunaBox.min.x + (saunaBox.max.x - saunaBox.min.x) * a / 4 + ox;
+    const y = -(saunaBox.min.z + (saunaBox.max.z - saunaBox.min.z) * b / 4) + oy;
+    m = Math.max(m, ground(x, y));
+  }
+  return m;
+}
+const base0 = footprintMax(0, 0);
+const off = { e: 0, n: 0 };
+const fmt = v => Math.abs(v).toLocaleString("fi-FI", { maximumFractionDigits: 1 });
+function placeSauna() {
+  const dz = footprintMax(off.e, off.n) - base0;
+  sauna.position.set(off.e, dz, -off.n);
+  const t = [];
+  if (off.n) t.push(`${fmt(off.n)} m ${off.n > 0 ? "pohjoiseen" : "etelään"}`);
+  if (off.e) t.push(`${fmt(off.e)} m ${off.e > 0 ? "itään" : "länteen"}`);
+  const hb = new THREE.Box3().setFromObject(sauna);
+  const house = new THREE.Box3(new THREE.Vector3(-8.6, -5, -5.7), new THREE.Vector3(8.6, 10, 5.7));
+  const gap = Math.hypot(Math.max(0, house.min.x - hb.max.x, hb.min.x - house.max.x), Math.max(0, house.min.z - hb.max.z, hb.min.z - house.max.z));
+  document.getElementById("sInfo").innerHTML = (t.length ? "Siirretty " + t.join(", ") : "Alkuperäinen paikka") +
+    `<br>Rakennusten väli räystäistä mitattuna: ${fmt(gap)} m` + (Math.abs(dz) > 0.05 ? `<br>Korkeus maaston mukaan: ${dz > 0 ? "+" : "−"}${fmt(dz)} m` : "");
+  history.replaceState(null, "", off.e || off.n ? `#sauna=${off.e.toFixed(1)},${off.n.toFixed(1)}` : location.pathname);
+}
+const hm = location.hash.match(/sauna=(-?[\d.]+),(-?[\d.]+)/);
+if (hm) { off.e = +hm[1]; off.n = +hm[2]; }
+document.querySelectorAll("#sauna .pad button").forEach(b => b.onclick = () => {
+  const st = Math.max(0, parseFloat(String(document.getElementById("sStep").value).replace(",", ".")) || 0);
+  const [dx, dy] = b.dataset.d.split(",").map(Number);
+  off.e = Math.round((off.e + dx * st) * 10) / 10; off.n = Math.round((off.n + dy * st) * 10) / 10;
+  placeSauna();
+});
+document.getElementById("sReset").onclick = () => { off.e = off.n = 0; placeSauna(); };
+placeSauna();
 
 // --- puut: kolme lajia instansseina (mänty, kuusi, koivu), korkeus 1 m skaalataan
 function part(geo, color, tx = 0, ty = 0, tz = 0, sx = 1, sy = 1, sz = 1) {
