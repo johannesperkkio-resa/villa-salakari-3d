@@ -22,7 +22,10 @@
   #sauna.open #sToggle { background: #1d2329; color: #fff; }
   #sBody { display: none; margin-bottom: 8px; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.88); backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
   #sauna.open #sBody { display: block; }
+  #sBody { position: relative; }
   #sBody .t { font-weight: 650; margin: 0 0 6px; }
+  #sClose { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border: 0; border-radius: 999px; padding: 0;
+    font: inherit; font-size: 18px; line-height: 28px; cursor: pointer; background: #e3e7eb; color: #1d2329; }
   #sBody label { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
   #sBody input { width: 64px; padding: 5px 6px; border: 1px solid #c5ccd3; border-radius: 8px; font: inherit; }
   .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 10px; }
@@ -51,6 +54,7 @@
 </div>
 <div id="sauna">
   <div id="sBody">
+    <button id="sClose" aria-label="Sulje valikko" title="Sulje">×</button>
     <p class="t">Sauna: siirrä</p>
     <label>Matka <input id="sStep" type="number" min="0.1" step="0.5" value="1"> m</label>
     <div class="pad">
@@ -283,6 +287,7 @@ document.querySelectorAll("#sRot button").forEach(b => b.onclick = () => { off.d
 document.querySelectorAll("#hRot button").forEach(b => b.onclick = () => { off.talo = wrap(off.talo + Number(b.dataset.r) * num("hDeg")); placeSauna(); });
 document.getElementById("sReset").onclick = () => { off.e = off.n = off.deg = off.talo = 0; placeSauna(); };
 document.getElementById("sToggle").onclick = () => document.getElementById("sauna").classList.toggle("open");
+document.getElementById("sClose").onclick = () => document.getElementById("sauna").classList.remove("open");
 placeSauna();
 
 
