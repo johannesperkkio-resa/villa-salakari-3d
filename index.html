@@ -69,7 +69,7 @@
   </div>
   <button id="sToggle">Rakennukset: siirrä ja käännä</button>
 </div>
-<div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat suuntaa-antavia, eivät virallisia · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia</div>
+<div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat suuntaa-antavia, eivät virallisia · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia · Naapurirakennukset yksinkertaistettuja, sijainnit asemapiirroksista</div>
 
 <script type="module">
 import * as THREE from "three";
@@ -206,14 +206,16 @@ scene.add(gltf.scene);
 // --- saunarakennus: kerätään omaksi ryhmäksi, jonka origo on rakennuksen keskellä (kääntöpiste)
 const bb = new THREE.Box3(), cc = new THREE.Vector3(), saunaParts = [];
 gltf.scene.updateMatrixWorld(true);
-gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi")) { bb.setFromObject(o).getCenter(cc); if (cc.z > 12) saunaParts.push(o); } });
+// naapurimökit (oma ryhmä "Naapurit", ei siirretä eikä käännetä)
+const isNeighbour = o => { for (let p = o; p; p = p.parent) if (p.name === "Naapurit") return true; return false; };
+gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi") && !isNeighbour(o)) { bb.setFromObject(o).getCenter(cc); if (cc.z > 12) saunaParts.push(o); } });
 const saunaBox = new THREE.Box3(); saunaParts.forEach(o => saunaBox.expandByObject(o));
 const sc0 = saunaBox.getCenter(new THREE.Vector3()); sc0.y = 0;
 const sauna = new THREE.Group(); sauna.name = "Saunarakennus"; sauna.position.copy(sc0); scene.add(sauna); sauna.updateMatrixWorld(true);
 saunaParts.forEach(o => sauna.attach(o));
 // päärakennus (kaikki muut rakennusosat): kääntöpiste katon keskellä = origo
 const talo = new THREE.Group(); talo.name = "Paarakennus"; scene.add(talo);
-const taloParts = []; gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi") && o.parent !== sauna) taloParts.push(o); });
+const taloParts = []; gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi") && o.parent !== sauna && !isNeighbour(o)) taloParts.push(o); });
 taloParts.forEach(o => talo.attach(o));
 const hx = (saunaBox.max.x - saunaBox.min.x) / 2, hz = (saunaBox.max.z - saunaBox.min.z) / 2;
 // maanpinta lähimaaston (2 m) ruudukosta, koordinaatit Blenderin x/y
