@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Villa Salakari – 3D</title>
+<meta name="robots" content="noindex">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #b9c7d6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1d2329; }
+  canvas { display: block; touch-action: none; }
+  #ui { position: fixed; top: 16px; left: 16px; max-width: calc(100% - 32px); }
+  h1 { margin: 0 0 8px; font-size: 20px; font-weight: 650; letter-spacing: .01em; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.35); }
+  .views { display: flex; flex-wrap: wrap; gap: 6px; }
+  .views button { border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer;
+    background: rgba(255,255,255,.82); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+  .views button.on { background: #1d2329; color: #fff; }
+  #hint { margin-top: 8px; font-size: 12px; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.5); }
+  #credits { position: fixed; bottom: 8px; left: 12px; right: 12px; font-size: 11px; color: rgba(255,255,255,.92); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #b9c7d6; font-size: 15px; transition: opacity .6s; }
+  #loading.done { opacity: 0; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="loading">Ladataan mallia…</div>
+<div id="ui">
+  <h1>Villa Salakari</h1>
+  <div class="views" id="views"></div>
+  <div id="hint">Vedä: pyöritä · Rulla tai nipistys: zoomaa · Oikea painike tai kaksi sormea: siirrä</div>
+</div>
+<div id="credits">Maastoaineisto ja ilmakuvat: Maanmittauslaitos, CC BY 4.0 · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { Sky } from "three/addons/objects/Sky.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+
+// Blender (x itään, y pohjoiseen, z ylös) -> three.js (x, z, -y)
+const B = (x, y, z) => new THREE.Vector3(x, z, -y);
+const mobile = matchMedia("(pointer: coarse)").matches;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xb9c7d6, 0.000028);
+const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.3, 300000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = THREE.MathUtils.degToRad(88);
+controls.minDistance = 3; controls.maxDistance = 8000;
+
+const [kam, maasto] = await Promise.all([
+  fetch("data/kamerat.json").then(r => r.json()),
+  fetch("data/maasto.json").then(r => r.json()),
+]);
+
+// --- aurinko ja taivas
+const sunDir = B(...kam.aurinko).multiplyScalar(-1).normalize();   // kohti aurinkoa
+const sky = new Sky(); sky.scale.setScalar(200000); scene.add(sky);
+const su = sky.material.uniforms;
+su.turbidity.value = 3.5; su.rayleigh.value = 1.4; su.mieCoefficient.value = 0.004; su.mieDirectionalG.value = 0.8;
+su.sunPosition.value.copy(sunDir);
+const pmrem = new THREE.PMREMGenerator(renderer);
+const skyScene = new THREE.Scene(); const sky2 = new Sky(); sky2.scale.setScalar(1000);
+Object.assign(sky2.material.uniforms, su); skyScene.add(sky2);
+scene.environment = pmrem.fromScene(skyScene, 0, 0.1, 2000).texture;
+scene.environmentIntensity = 0.55;
+
+const sun = new THREE.DirectionalLight(0xfff0d8, 3.2);
+sun.position.copy(sunDir).multiplyScalar(400); sun.target.position.set(0, 0, 0);
+sun.castShadow = true;
+sun.shadow.mapSize.setScalar(mobile ? 2048 : 4096);
+Object.assign(sun.shadow.camera, { left: -130, right: 130, top: 130, bottom: -130, near: 1, far: 1000 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
+scene.add(sun, sun.target);
+scene.add(new THREE.HemisphereLight(0xc9dcf0, 0x6b6250, 0.35));
+
+// --- maasto: kolme tarkkuustasoa, sisempi taso leikkaa reiän ulompaan
+const texLoader = new THREE.TextureLoader();
+async function terrain(name, hole, shadows) {
+  const m = maasto[name];
+  const z = new Float32Array(await fetch(`data/${name}_z.bin`).then(r => r.arrayBuffer()));
+  const { nx, ny, x0, y0, dx, ext } = m;
+  const pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const k = j * nx + i, x = x0 + i * dx, y = y0 - j * dx;
+    pos[3 * k] = x; pos[3 * k + 1] = z[k]; pos[3 * k + 2] = -y;
+    uv[2 * k] = (x - ext[0]) / (ext[1] - ext[0]); uv[2 * k + 1] = (y - ext[2]) / (ext[3] - ext[2]);
+  }
+  const idx = [];
+  const inHole = (k) => { if (!hole) return false; const x = pos[3 * k], y = -pos[3 * k + 2];
+    return x > hole[0] && x < hole[1] && y > hole[2] && y < hole[3]; };
+  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const a = j * nx + i, b = a + nx, c = b + 1, d = a + 1;
+    if (inHole(a) && inHole(b) && inHole(c) && inHole(d)) continue;
+    idx.push(a, b, d, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const tex = await texLoader.loadAsync(`data/${name}_orto.jpg`);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, color: 0x8c8c86, roughness: 0.97, metalness: 0, envMapIntensity: 0.3 }));
+  mesh.receiveShadow = shadows; mesh.name = name;
+  scene.add(mesh);
+  return { m, z };
+}
+const shrink = (e, s) => [e[0] + s, e[1] - s, e[2] + s, e[3] - s];
+const [T1] = await Promise.all([
+  terrain("t1", null, true),
+  terrain("t2", shrink(maasto.t1.ext, 3), false),
+  terrain("t3", shrink(maasto.t2.ext, 20), false),
+]);
+
+// --- talo, sauna ja järvi (arkkitehdin IFC-malli Blenderin kautta)
+const draco = new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
+const gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync("talo.glb");
+gltf.scene.traverse(o => {
+  if (!o.isMesh) return;
+  if (o.name.startsWith("Hommajarvi")) {
+    o.material = new THREE.MeshPhysicalMaterial({ color: 0x0c1418, roughness: 0.0, metalness: 0, envMapIntensity: 1.6 });
+    o.receiveShadow = true; return;
+  }
+  o.castShadow = true; o.receiveShadow = true;
+  const mat = o.material;
+  if (mat.name === "Ulkoverhous_musta_puu") { mat.color.setRGB(0.012, 0.012, 0.012, THREE.LinearSRGBColorSpace); mat.roughness = 0.8; mat.envMapIntensity = 0.25; }
+  if (mat.name === "Katto_musta_saumapelti") { mat.color.setRGB(0.016, 0.016, 0.018, THREE.LinearSRGBColorSpace); mat.envMapIntensity = 0.6; }
+  if (mat.name === "Karmit_musta") mat.envMapIntensity = 0.3;
+  if (mat.transmission > 0) {
+    o.material = new THREE.MeshPhysicalMaterial({ color: 0x223038, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.55, envMapIntensity: 1.5 });
+    o.castShadow = false;
+  }
+});
+scene.add(gltf.scene);
+
+// --- puut: kolme lajia instansseina (mänty, kuusi, koivu), korkeus 1 m skaalataan
+function part(geo, color, tx = 0, ty = 0, tz = 0, sx = 1, sy = 1, sz = 1) {
+  geo = geo.toNonIndexed(); geo.scale(sx, sy, sz); geo.translate(tx, ty, tz);
+  const c = new THREE.Color(color), n = geo.attributes.position.count, col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], 3 * i);
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3)); geo.deleteAttribute("uv");
+  return geo;
+}
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+function pine() {
+  const p = [part(new THREE.CylinderGeometry(0.008, 0.016, 1, 5), "#7a4a2a", 0, 0.5)];
+  for (let i = 0; i < 6; i++) { const a = rnd() * 6.28, r = 0.03 + rnd() * 0.04, y = 0.6 + rnd() * 0.36, s = 0.06 + rnd() * 0.05;
+    p.push(part(new THREE.IcosahedronGeometry(1, 0), "#24331a", Math.cos(a) * r, y, Math.sin(a) * r, s, s * 0.65, s)); }
+  return mergeGeometries(p);
+}
+function spruce() {
+  const p = [part(new THREE.CylinderGeometry(0.004, 0.012, 1, 5), "#3a2a1e", 0, 0.5)];
+  for (let i = 0; i < 6; i++) { const y0 = 0.08 + i * 0.15, r = 0.13 * (1 - y0) + 0.015;
+    p.push(part(new THREE.ConeGeometry(1, 1, 7), "#18261b", 0, y0 + 0.12, 0, r, 0.26, r)); }
+  return mergeGeometries(p);
+}
+function birch() {
+  const p = [part(new THREE.CylinderGeometry(0.006, 0.014, 0.9, 5), "#d9d5cb", 0, 0.45)];
+  for (let i = 0; i < 6; i++) { const a = rnd() * 6.28, r = 0.02 + rnd() * 0.06, y = 0.42 + rnd() * 0.5, s = 0.07 + rnd() * 0.05;
+    p.push(part(new THREE.IcosahedronGeometry(1, 0), "#4d6327", Math.cos(a) * r, y, Math.sin(a) * r, s, s * 0.8, s)); }
+  return mergeGeometries(p);
+}
+const puut = new Float32Array(await fetch("data/puut.bin").then(r => r.arrayBuffer()));
+const N = puut.length / 6, geos = [pine(), spruce(), birch()];
+const counts = [0, 0, 0]; for (let k = 0; k < N; k++) counts[puut[6 * k + 5]]++;
+const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.5 });
+const inst = geos.map((g, s) => { const m = new THREE.InstancedMesh(g, treeMat, counts[s]); m.castShadow = true; m.receiveShadow = true; scene.add(m); return m; });
+const fill = [0, 0, 0], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
+for (let k = 0; k < N; k++) {
+  const [x, y, z, h, rot, s] = puut.subarray(6 * k, 6 * k + 6);
+  Q.setFromAxisAngle(up, rot); S.setScalar(h);
+  M.compose(B(x, y, z), Q, S);
+  const i = fill[s]++; inst[s].setMatrixAt(i, M);
+  const v = 0.8 + 0.4 * ((k * 7919) % 97) / 97; inst[s].setColorAt(i, tint.setRGB(v, v, v * 0.95));
+}
+inst.forEach(m => { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); });
+
+// --- valmiit kuvakulmat
+const VIEWS = [
+  ["Kamera_pihalta", "Pihalta"], ["Kamera_jarvelta", "Järveltä"],
+  ["Kamera_drooni_tunturit", "Tunturit"], ["Kamera_ilmasta", "Ilmasta"],
+];
+const box = document.getElementById("views"); let anim = null;
+function goTo(key, instant) {
+  const c = kam.kamerat[key];
+  const p = B(...c.pos), f = B(...c.fwd).normalize();
+  const d = Math.max(20, -p.dot(f));
+  const t = p.clone().addScaledVector(f, d);
+  [...box.children].forEach(b => b.classList.toggle("on", b.dataset.k === key));
+  if (instant) { camera.position.copy(p); controls.target.copy(t); camera.fov = c.fov; camera.updateProjectionMatrix(); return; }
+  anim = { p0: camera.position.clone(), t0: controls.target.clone(), f0: camera.fov, p, t, f: c.fov, s: performance.now() };
+}
+for (const [k, label] of VIEWS) {
+  const b = document.createElement("button"); b.textContent = label; b.dataset.k = k;
+  b.onclick = () => goTo(k); box.appendChild(b);
+}
+controls.addEventListener("start", () => { anim = null; [...box.children].forEach(b => b.classList.remove("on")); });
+goTo("Kamera_drooni_tunturit", true);
+
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+renderer.setAnimationLoop(() => {
+  if (anim) {
+    let u = Math.min(1, (performance.now() - anim.s) / 1800); u = u * u * (3 - 2 * u);
+    camera.position.lerpVectors(anim.p0, anim.p, u); controls.target.lerpVectors(anim.t0, anim.t, u);
+    camera.fov = anim.f0 + (anim.f - anim.f0) * u; camera.updateProjectionMatrix();
+    if (u >= 1) anim = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+document.getElementById("loading").classList.add("done");
+</script>
+</body>
+</html>
