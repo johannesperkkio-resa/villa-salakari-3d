@@ -8,7 +8,7 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #b9c7d6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1d2329; }
   canvas { display: block; touch-action: none; }
-  #ui { position: fixed; top: 16px; left: 16px; max-width: calc(100% - 32px); }
+  #ui { position: fixed; top: 16px; left: 16px; max-width: calc(100% - 76px); }
   h1 { margin: 0 0 8px; font-size: 20px; font-weight: 650; letter-spacing: .01em; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.35); }
   .views { display: flex; flex-wrap: wrap; gap: 6px; }
   .views button { border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer;
@@ -17,6 +17,16 @@
   #hint { margin-top: 8px; font-size: 12px; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.5); }
   #credits { position: fixed; bottom: 8px; left: 12px; right: 150px; font-size: 11px; color: rgba(255,255,255,.92); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
   #sauna { position: fixed; right: 12px; bottom: 12px; width: 230px; font-size: 13px; }
+  /* koko näytön tila: napit ja tekstit piiloon, vain poistumisnappi ja lyhyt lähdemaininta jäävät */
+  #fsBtn { position: fixed; top: 12px; right: 12px; width: 40px; height: 40px; border: 0; border-radius: 999px; padding: 0; cursor: pointer;
+    display: grid; place-items: center; background: rgba(255,255,255,.85); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); z-index: 5; }
+  #fsBtn svg { width: 20px; height: 20px; }
+  #fsBtn .out { display: none; }
+  #creditsShort { display: none; position: fixed; bottom: 4px; left: 8px; font-size: 9px; color: rgba(255,255,255,.85); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  body.fs #ui, body.fs #sauna, body.fs #credits { display: none; }
+  body.fs #creditsShort { display: block; }
+  body.fs #fsBtn { background: rgba(255,255,255,.45); }
+  body.fs #fsBtn .in { display: none; } body.fs #fsBtn .out { display: block; }
   #sToggle { display: block; margin-left: auto; border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer;
     background: rgba(255,255,255,.85); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); }
   #sauna.open #sToggle { background: #1d2329; color: #fff; }
@@ -80,6 +90,11 @@
   </div>
   <button id="sToggle">Rakennukset: siirrä ja käännä</button>
 </div>
+<button id="fsBtn" aria-label="Koko näyttö" title="Koko näyttö: piilota napit">
+  <svg class="in" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  <svg class="out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+</button>
+<div id="creditsShort">© Maanmittauslaitos CC BY 4.0 · MINIMO Arkkitehdit</div>
 <div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat suuntaa-antavia, eivät virallisia · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia · Naapurirakennukset yksinkertaistettuja, sijainnit asemapiirroksista · Riukuaidat havainnollistavia</div>
 
 <script type="module">
@@ -89,6 +104,10 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { Sky } from "three/addons/objects/Sky.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+// värisaturaatio +20 % kaikkialla (Johanneksen toive 16.12.): lisätään kaikkien materiaalien värinmuunnoksen eteen
+const SATURATION = 1.2;
+THREE.ShaderChunk.colorspace_fragment = `gl_FragColor.rgb = max(mix(vec3(dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722))), gl_FragColor.rgb, ${SATURATION.toFixed(2)}), 0.0);
+` + THREE.ShaderChunk.colorspace_fragment;
 
 // Blender (x itään, y pohjoiseen, z ylös) -> three.js (x, z, -y)
 const B = (x, y, z) => new THREE.Vector3(x, z, -y);
@@ -101,6 +120,10 @@ renderer.toneMapping = THREE.AgXToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;   // aurinko ja varjokamera ovat paikallaan: varjot lasketaan uudelleen vain kun rakennuksia siirretään
+// kuva piirretään vain kun jokin muuttuu (kamera liikkuu, nappia painetaan): liike pysyy sujuvana ja akku kestää
+let redraw = 3; const invalidate = (n = 3) => { redraw = Math.max(redraw, n); };
+const reshadow = () => { renderer.shadowMap.needsUpdate = true; invalidate(); };
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -108,6 +131,8 @@ scene.fog = new THREE.FogExp2(0xb9c7d6, 0.000028);
 const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.3, 300000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+controls.addEventListener("change", () => invalidate());
+for (const ev of ["click", "pointerdown", "keydown"]) addEventListener(ev, () => invalidate(), true);
 controls.maxPolarAngle = THREE.MathUtils.degToRad(88);
 controls.minDistance = 0.5; controls.maxDistance = 8000;
 
@@ -119,6 +144,37 @@ const [kam, maasto] = await Promise.all([
 // --- aurinko ja taivas
 const sunDir = B(...kam.aurinko).multiplyScalar(-1).normalize();   // kohti aurinkoa
 const sky = new Sky(); sky.scale.setScalar(200000); scene.add(sky);
+// pilvet: läpikuultava kupoli kameran ympärillä, pilvikuvio lasketaan katsesuunnasta (pilvikerros korkealla tasona)
+const clouds = new THREE.Mesh(new THREE.SphereGeometry(90000, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, transparent: true, depthWrite: false, fog: false,
+  uniforms: { uSun: { value: sunDir.clone() } },
+  vertexShader: `#include <common>
+    #include <logdepthbuf_pars_vertex>
+    varying vec3 vDir; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vDir = w.xyz - cameraPosition;
+    gl_Position = projectionMatrix * viewMatrix * w;
+    #include <logdepthbuf_vertex>
+    }`,
+  fragmentShader: `#include <common>
+    #include <logdepthbuf_pars_fragment>
+    varying vec3 vDir; uniform vec3 uSun;
+    float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+    float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int k = 0; k < 6; k++) { v += a * n(p); p = p * 2.03 + 17.0; a *= 0.5; } return v; }
+    void main() {
+      #include <logdepthbuf_fragment>
+      vec3 d = normalize(vDir); if (d.y < 0.0) discard;
+      vec2 uv = d.xz / (d.y + 0.12) * 1.6 + vec2(3.1, 7.4);
+      float m = fbm(uv), cov = smoothstep(0.47, 0.70, m) * smoothstep(0.0, 0.07, d.y);
+      float th = fbm(uv + uSun.xz * 0.08);                       // valo pilven auringonpuolelta
+      vec3 col = mix(vec3(0.50, 0.54, 0.62), vec3(1.0, 0.98, 0.94), clamp(0.5 + (m - th) * 7.0, 0.0, 1.0));
+      col += vec3(1.0, 0.85, 0.65) * pow(max(dot(d, uSun), 0.0), 6.0) * 0.35;
+      gl_FragColor = vec4(col * 1.5, cov * 0.95);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}));
+clouds.frustumCulled = false; clouds.renderOrder = -1; clouds.name = "Pilvet"; scene.add(clouds);
 const su = sky.material.uniforms;
 su.turbidity.value = 3.5; su.rayleigh.value = 1.4; su.mieCoefficient.value = 0.004; su.mieDirectionalG.value = 0.8;
 su.sunPosition.value.copy(sunDir);
@@ -127,6 +183,8 @@ const skyScene = new THREE.Scene(); const sky2 = new Sky(); sky2.scale.setScalar
 Object.assign(sky2.material.uniforms, su); skyScene.add(sky2);
 scene.environment = pmrem.fromScene(skyScene, 0, 0.1, 2000).texture;
 scene.environmentIntensity = 0.55;
+// näkyvä taivas hieman sinisemmäksi, jotta pilvet erottuvat (ympäristövalo laskettiin jo yllä vanhoilla arvoilla)
+su.rayleigh.value = 2.6; su.turbidity.value = 2.2;
 
 const sun = new THREE.DirectionalLight(0xfff0d8, 3.2);
 sun.position.copy(sunDir).multiplyScalar(400); sun.target.position.set(0, 0, 0);
@@ -354,6 +412,7 @@ function placeSauna() {
   talo.rotation.y = THREE.MathUtils.degToRad(off.talo);
   const hdz = off.he || off.hn ? houseGroundMax() - houseBase0 : 0;
   talo.position.set(off.he, hdz, -off.hn); talo.updateMatrixWorld(true);
+  reshadow();
   const t = [];
   if (off.n) t.push(`${fmt(off.n)} m ${off.n > 0 ? "pohjoiseen" : "etelään"}`);
   if (off.e) t.push(`${fmt(off.e)} m ${off.e > 0 ? "itään" : "länteen"}`);
@@ -397,6 +456,19 @@ document.querySelectorAll("#sRot button").forEach(b => b.onclick = () => { off.d
 document.querySelectorAll("#hRot button").forEach(b => b.onclick = () => { off.talo = wrap(off.talo + Number(b.dataset.r) * num("hDeg")); placeSauna(); });
 document.getElementById("sReset").onclick = () => { off.e = off.n = off.deg = off.talo = off.he = off.hn = 0; placeSauna(); };
 document.getElementById("sToggle").onclick = () => document.getElementById("sauna").classList.toggle("open");
+// koko näytön tila: piilottaa napit (toimii kaikkialla); lisäksi selaimen koko näyttö, jos tuettu (ei iPhonen Safarissa)
+const fsBtn = document.getElementById("fsBtn"), docEl = document.documentElement;
+const fsReq = docEl.requestFullscreen || docEl.webkitRequestFullscreen, fsExit = document.exitFullscreen || document.webkitExitFullscreen;
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+function setFs(on) {
+  document.body.classList.toggle("fs", on);
+  fsBtn.setAttribute("aria-label", on ? "Poistu koko näytöstä" : "Koko näyttö"); fsBtn.title = on ? "Näytä napit" : "Koko näyttö: piilota napit";
+  try { if (on && fsReq && !fsEl()) fsReq.call(docEl)?.catch?.(() => {}); if (!on && fsEl() && fsExit) fsExit.call(document)?.catch?.(() => {}); } catch (e) {}
+  setTimeout(() => dispatchEvent(new Event("resize")), 150);
+}
+fsBtn.onclick = () => setFs(!document.body.classList.contains("fs"));
+addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("fs")) setFs(false); });
+for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(ev, () => { if (!fsEl()) setFs(false); });
 document.getElementById("sClose").onclick = () => document.getElementById("sauna").classList.remove("open");
 placeSauna();
 
@@ -539,6 +611,23 @@ const VIEWS = [
   ["Kamera_naapuri_ita", "Itänaapurista"], ["Kamera_naapuri_lansi", "Länsinaapurista"],
 ];
 const box = document.getElementById("views"); let anim = null;
+// sisäkamerat: katsotaan ympärille paikallaan (kääntöpiste 5 cm silmän edessä), rulla/nipistys muuttaa
+// näkökenttää eikä siirrä kameraa, siirtely pois päältä. Raahaus "tarttuu maisemaan" kuten panoraamoissa.
+const LOOK_D = 0.05; let lookMode = false;
+function setLookMode(on) {
+  lookMode = on;
+  controls.minDistance = on ? 0.01 : 0.5;
+  controls.enableZoom = !on; controls.enablePan = !on;
+  controls.rotateSpeed = on ? -0.35 : 1.0;
+  controls.maxPolarAngle = on ? Math.PI - 0.05 : THREE.MathUtils.degToRad(88);   // sisällä saa katsoa myös kattoon
+}
+const setFov = v => { camera.fov = THREE.MathUtils.clamp(v, 25, 95); camera.updateProjectionMatrix(); invalidate(); };
+renderer.domElement.addEventListener("wheel", e => { if (!lookMode) return; e.preventDefault(); setFov(camera.fov * Math.exp(e.deltaY * 0.001)); }, { passive: false });
+let pinch0 = 0, fov0 = 0;
+const tDist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+renderer.domElement.addEventListener("touchstart", e => { if (lookMode && e.touches.length === 2) { pinch0 = tDist(e.touches); fov0 = camera.fov; } }, { passive: true });
+renderer.domElement.addEventListener("touchmove", e => { if (lookMode && e.touches.length === 2 && pinch0) setFov(fov0 * pinch0 / tDist(e.touches)); }, { passive: true });
+renderer.domElement.addEventListener("touchend", () => { pinch0 = 0; }, { passive: true });
 function goTo(key, instant) {
   const c = kam.kamerat[key];
   let p = B(...c.pos), f = B(...c.fwd).normalize();
@@ -546,7 +635,8 @@ function goTo(key, instant) {
   if (key === "Kamera_sisalta") { p = talo.localToWorld(p); f.applyQuaternion(talo.quaternion); }
   if (key === "Kamera_saunasta") { p = sauna.localToWorld(p.sub(sc0)); f.applyQuaternion(sauna.quaternion); }
   const inside = key === "Kamera_sisalta" || key === "Kamera_saunasta" || key.startsWith("Kamera_naapuri");
-  const d = inside ? 1.5 : Math.max(20, -p.dot(f));
+  setLookMode(inside);
+  const d = inside ? LOOK_D : Math.max(20, -p.dot(f));
   const t = p.clone().addScaledVector(f, d);
   [...box.children].forEach(b => b.classList.toggle("on", b.dataset.k === key));
   if (instant) { camera.position.copy(p); controls.target.copy(t); camera.fov = c.fov; camera.updateProjectionMatrix(); return; }
@@ -559,17 +649,20 @@ for (const [k, label] of VIEWS) {
 controls.addEventListener("start", () => { anim = null; [...box.children].forEach(b => b.classList.remove("on")); });
 goTo("Kamera_drooni_tunturit", true);
 
-addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); invalidate(); });
 renderer.setAnimationLoop(() => {
   if (anim) {
     let u = Math.min(1, (performance.now() - anim.s) / 1800); u = u * u * (3 - 2 * u);
     camera.position.lerpVectors(anim.p0, anim.p, u); controls.target.lerpVectors(anim.t0, anim.t, u);
     camera.fov = anim.f0 + (anim.f - anim.f0) * u; camera.updateProjectionMatrix();
     if (u >= 1) anim = null;
+    invalidate(2);
   }
   controls.update();
-  renderer.render(scene, camera);
+  clouds.position.copy(camera.position);
+  if (redraw > 0) { redraw--; renderer.render(scene, camera); }
 });
+reshadow();
 document.getElementById("loading").classList.add("done");
 </script>
 </body>
