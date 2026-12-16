@@ -17,6 +17,23 @@
   #hint { margin-top: 8px; font-size: 12px; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.5); }
   #credits { position: fixed; bottom: 8px; left: 12px; right: 150px; font-size: 11px; color: rgba(255,255,255,.92); text-shadow: 0 1px 3px rgba(0,0,0,.6); }
   #sauna { position: fixed; right: 12px; bottom: 12px; width: 230px; font-size: 13px; }
+  /* aurinkosimulaatio */
+  #sunPanel { display: none; position: fixed; left: 12px; bottom: 64px; width: 270px; padding: 12px; border-radius: 14px; font-size: 13px;
+    background: rgba(255,255,255,.9); backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+  body.sun #sunPanel { display: block; }
+  #sunPanel .t { font-weight: 650; margin: 0 0 8px; }
+  #sunPanel label { display: grid; grid-template-columns: 44px 1fr 46px; align-items: center; gap: 6px; margin-bottom: 6px; }
+  #sunPanel input[type=range] { width: 100%; }
+  #sunPanel .val { text-align: right; font-variant-numeric: tabular-nums; }
+  #sunPanel .qb { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 4px 0 8px; }
+  #sunPanel .qb button { border: 0; border-radius: 8px; padding: 6px 0; font: inherit; font-size: 12px; cursor: pointer; background: #1d2329; color: #fff; }
+  #sunPanel .qb button.alt { background: #e3e7eb; color: #1d2329; }
+  #sunInfo { line-height: 1.4; font-size: 12px; }
+  #sunClose { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border: 0; border-radius: 999px; padding: 0;
+    font: inherit; font-size: 18px; line-height: 28px; cursor: pointer; background: #e3e7eb; color: #1d2329; }
+  #sunToggle.on, #tToggle.on { background: #1d2329; color: #fff; }
+  body.fs #sunPanel { display: none; }
+  @media (max-width: 600px) { #sunPanel { left: 8px; right: 8px; width: auto; bottom: 40px; } body.sun #sauna { display: none; } }
   /* koko näytön tila: napit ja tekstit piiloon, vain poistumisnappi ja lyhyt lähdemaininta jäävät */
   #fsBtn { position: fixed; top: 12px; right: 12px; width: 40px; height: 40px; border: 0; border-radius: 999px; padding: 0; cursor: pointer;
     display: grid; place-items: center; background: rgba(255,255,255,.85); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); z-index: 5; }
@@ -59,7 +76,7 @@
 <div id="ui">
   <h1>Villa Salakari</h1>
   <div class="views" id="views"></div>
-  <div class="views" id="toggles" style="margin-top:6px"><button id="tToggle">Tonttirajat</button></div>
+  <div class="views" id="toggles" style="margin-top:6px"><button id="tToggle">Tonttirajat</button><button id="sunToggle">Aurinko</button></div>
   <div id="hint">Vedä: pyöritä · Rulla tai nipistys: zoomaa · Oikea painike tai kaksi sormea: siirrä</div>
 </div>
 <div id="sauna">
@@ -95,6 +112,14 @@
   <svg class="out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
 </button>
 <div id="creditsShort">© Maanmittauslaitos CC BY 4.0 · MINIMO Arkkitehdit</div>
+<div id="sunPanel">
+  <button id="sunClose" aria-label="Sulje aurinko" title="Sulje">×</button>
+  <p class="t">Aurinko</p>
+  <label>Päivä <input id="sunDay" type="range" min="1" max="365" step="1"> <span class="val" id="sunDayL"></span></label>
+  <label>Kello <input id="sunTime" type="range" min="0" max="1440" step="5"> <span class="val" id="sunTimeL"></span></label>
+  <div class="qb"><button data-d="172">21.6.</button><button data-d="79">20.3.</button><button data-d="266">23.9.</button><button data-d="355">21.12.</button><button id="sunPlay" class="alt">Toista</button></div>
+  <div id="sunInfo"></div>
+</div>
 <div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat suuntaa-antavia, eivät virallisia · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia · Naapurirakennukset yksinkertaistettuja, sijainnit asemapiirroksista · Riukuaidat havainnollistavia</div>
 
 <script type="module">
@@ -472,6 +497,132 @@ for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) document.addEve
 document.getElementById("sClose").onclick = () => document.getElementById("sauna").classList.remove("open");
 placeSauna();
 
+// --- aurinkosimulaatio: auringon paikka päivän ja kellonajan mukaan (Suomen aika), tunturihorisontti
+// korkeusmalleista (data/horisontti.json, skriptit/horisontti.py). Laskenta: tavanomainen tähtitieteellinen
+// likikaava (deklinaatio, aikayhtälö, tuntikulma) + ilmakehän taittuminen, tarkkuus ~0,1°.
+{
+  const H = await fetch("data/horisontti.json").then(r => r.ok ? r.json() : null).catch(() => null);
+  const btn = document.getElementById("sunToggle");
+  if (!H) btn.style.display = "none";
+  else {
+    const D2R = Math.PI / 180, YEAR = new Date().getFullYear();
+    const horAt = azMap => { const n = H.horisontti.length, f = ((azMap % 360) + 360) % 360 / H.askel, i = Math.floor(f) % n, j = (i + 1) % n, t = f - Math.floor(f);
+      return H.horisontti[i] * (1 - t) + H.horisontti[j] * t; };
+    const lastSun = (y, m) => { const d = new Date(Date.UTC(y, m + 1, 0)); return d.getUTCDate() - d.getUTCDay(); };   // kuun viimeinen sunnuntai
+    function utcMs(day, min) {   // Suomen aika -> UTC (kesäaika maaliskuun viim. su klo 3 – lokakuun viim. su klo 4)
+      const base = Date.UTC(YEAR, 0, 1) + (day - 1) * 864e5 + min * 6e4;
+      const s0 = Date.UTC(YEAR, 2, lastSun(YEAR, 2), 1), s1 = Date.UTC(YEAR, 9, lastSun(YEAR, 9), 1);
+      const t = base - 2 * 36e5; return (t >= s0 && t < s1) ? base - 3 * 36e5 : t;
+    }
+    function sunPos(ms) {
+      const n = ms / 864e5 + 2440587.5 - 2451545.0;
+      const L = (280.460 + 0.9856474 * n) % 360, g = (357.528 + 0.9856003 * n) * D2R;
+      const lam = (L + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * D2R, eps = (23.439 - 4e-7 * n) * D2R;
+      const ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam)), dec = Math.asin(Math.sin(eps) * Math.sin(lam));
+      const gmst = (280.46061837 + 360.98564736629 * n) % 360;
+      const h = ((gmst + H.lon) * D2R - ra), phi = H.lat * D2R;
+      let el = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(h)) / D2R;
+      const az = (Math.atan2(Math.sin(h), Math.cos(h) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi)) / D2R + 180 + 360) % 360;
+      if (el > -1.5) el += 1.02 / Math.tan((el + 10.3 / (el + 5.11)) * D2R) / 60;   // taittuminen
+      return { el, az, azMap: az + H.pohjoinen_kartalla };
+    }
+    const dirOf = (el, azMap) => B(Math.sin(azMap * D2R) * Math.cos(el * D2R), Math.cos(azMap * D2R) * Math.cos(el * D2R), Math.sin(el * D2R)).normalize();
+    // päivän rata taivaalla: keltainen = näkyy tontilta, harmaa = tunturin takana; tuntimerkit 3 h välein
+    const R = 1200, N = 289, arcG = new THREE.BufferGeometry();
+    arcG.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    arcG.setAttribute("color", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    const arc = new THREE.Line(arcG, new THREE.LineBasicMaterial({ vertexColors: true, fog: false, toneMapped: false, transparent: true, opacity: 0.9 }));
+    arc.frustumCulled = false; arc.visible = false; arc.renderOrder = 3; scene.add(arc);
+    const label = txt => { const c = document.createElement("canvas"); c.width = 64; c.height = 64; const g = c.getContext("2d");
+      g.fillStyle = "rgba(29,35,41,.75)"; g.beginPath(); g.arc(32, 32, 26, 0, 7); g.fill();
+      g.fillStyle = "#fff"; g.font = "600 28px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(txt, 32, 34);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), sizeAttenuation: false, depthTest: true, fog: false, toneMapped: false }));
+      sp.scale.setScalar(0.035); sp.visible = false; scene.add(sp); return sp; };
+    const marks = [0, 3, 6, 9, 12, 15, 18, 21].map(hh => [hh, label(String(hh))]);
+    const disc = (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d");
+      const gr = g.createRadialGradient(32, 32, 4, 32, 32, 30); gr.addColorStop(0, "#fff8d0"); gr.addColorStop(0.5, "#ffd54a"); gr.addColorStop(1, "rgba(255,200,60,0)");
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), sizeAttenuation: false, fog: false, toneMapped: false, depthTest: true }));
+      sp.scale.setScalar(0.07); sp.visible = false; scene.add(sp); return sp; })();
+    const orig = { dir: sunDir.clone(), int: sun.intensity, col: sun.color.clone(), env: scene.environment, envI: scene.environmentIntensity,
+      box: { left: sun.shadow.camera.left, right: sun.shadow.camera.right, top: sun.shadow.camera.top, bottom: sun.shadow.camera.bottom } };
+    const hemi = scene.children.find(o => o.isHemisphereLight), hemiI = hemi ? hemi.intensity : 0;
+    const elD = document.getElementById("sunDay"), elT = document.getElementById("sunTime");
+    const pad = v => String(v).padStart(2, "0");
+    const dayTxt = d => { const t = new Date(Date.UTC(YEAR, 0, d)); return `${t.getUTCDate()}.${t.getUTCMonth() + 1}.`; };
+    const minTxt = m => `${Math.floor(m / 60) % 24}.${pad(Math.round(m % 60))}`;
+    const DIRS = ["P", "KO", "I", "KA", "E", "LO", "L", "LU"], compass = a => DIRS[Math.round(a / 45) % 8];
+    let envTimer = 0, lastEnv = 0;
+    function regenEnv(force) {   // ympäristövalo taivaasta auringon mukaan (rajoitettu ~5 krt/s)
+      const now = performance.now();
+      if (!force && now - lastEnv < 200) { clearTimeout(envTimer); envTimer = setTimeout(() => regenEnv(true), 220); return; }
+      lastEnv = now;
+      const keep = [su.rayleigh.value, su.turbidity.value]; su.rayleigh.value = 1.4; su.turbidity.value = 3.5;
+      const old = scene.environment; scene.environment = pmrem.fromScene(skyScene, 0, 0.1, 2000).texture;
+      if (old && old !== orig.env) old.dispose();
+      su.rayleigh.value = keep[0]; su.turbidity.value = keep[1]; invalidate();
+    }
+    function setSunDir(d) { sunDir.copy(d); su.sunPosition.value.copy(d); clouds.material.uniforms.uSun.value.copy(d); sun.position.copy(d).multiplyScalar(400); }
+    function dayInfo(day) {   // milloin aurinko näkyy tontilta tunturit huomioiden (5 min välein)
+      let first = null, last = null, cnt = 0, above = 0;
+      for (let m = 0; m <= 1440; m += 5) { const p = sunPos(utcMs(day, m)); if (p.el > 0) above++; if (p.el > horAt(p.azMap)) { cnt++; if (first === null) first = m; last = m; } }
+      if (cnt === 0) return above ? "Aurinko käy horisontin yläpuolella, mutta jää tunturien taakse" : "Kaamos: aurinko ei nouse horisontin yläpuolelle";
+      if (cnt >= 289) return "Keskiyön aurinko: näkyy tontilta koko vuorokauden";
+      return `Aurinko näkyy tontilta noin klo ${minTxt(first)}–${minTxt(last)} (${String(Math.round(cnt * 5 / 60 * 10) / 10).replace(".", ",")} h), tunturit huomioitu`;
+    }
+    let infoDay = -1, infoTxt = "";
+    function update() {
+      const day = +elD.value, min = +elT.value;
+      document.getElementById("sunDayL").textContent = dayTxt(day); document.getElementById("sunTimeL").textContent = minTxt(min);
+      const p = sunPos(utcMs(day, min)), hz = horAt(p.azMap), vis = p.el > hz;
+      const d = dirOf(Math.max(p.el, -8), p.azMap); setSunDir(d);
+      const k = THREE.MathUtils.clamp((p.el - hz) / 3, 0, 1) * (0.5 + 0.5 * THREE.MathUtils.clamp(p.el / 20, 0, 1));
+      sun.intensity = orig.int * k;
+      sun.color.setRGB(1.0, 0.72 + 0.22 * THREE.MathUtils.clamp(p.el / 25, 0, 1), 0.45 + 0.4 * THREE.MathUtils.clamp(p.el / 25, 0, 1));
+      const amb = THREE.MathUtils.clamp(0.22 + (p.el + 6) / 20, 0.12, 1);     // hämärä ja yö: vähemmän taivasvaloa
+      scene.environmentIntensity = orig.envI * amb; if (hemi) hemi.intensity = hemiI * amb;
+      // rata
+      if (day !== infoDay) {
+        const pos = arcG.attributes.position.array, col = arcG.attributes.color.array;
+        for (let i = 0; i < N; i++) { const q = sunPos(utcMs(day, i * 5)), v = dirOf(q.el, q.azMap).multiplyScalar(R);
+          pos.set([v.x, v.y + 1.6, v.z], 3 * i);
+          const c = q.el < 0 ? [0.35, 0.38, 0.45] : (q.el > horAt(q.azMap) ? [1.0, 0.78, 0.2] : [0.62, 0.62, 0.62]); col.set(c, 3 * i); }
+        arcG.attributes.position.needsUpdate = arcG.attributes.color.needsUpdate = true;
+        for (const [hh, sp] of marks) { const q = sunPos(utcMs(day, hh * 60)); sp.position.copy(dirOf(q.el, q.azMap).multiplyScalar(R)); sp.position.y += 1.6; sp.visible = arc.visible && q.el > -2; }
+        infoDay = day; infoTxt = dayInfo(day);
+      }
+      disc.position.copy(d).multiplyScalar(R); disc.position.y += 1.6; disc.visible = arc.visible && p.el > -2;
+      const state = vis ? "paistaa tontille" : (p.el > 0 ? "tunturin takana" : "horisontin alla");
+      document.getElementById("sunInfo").innerHTML = `Korkeus ${p.el.toFixed(1).replace(".", ",")}° · suunta ${Math.round(p.az)}° (${compass(p.az)}) · ${state}<br>${infoTxt}`;
+      regenEnv(false); reshadow();
+    }
+    let playing = 0;
+    const play = document.getElementById("sunPlay");
+    function setOpen(on) {
+      document.body.classList.toggle("sun", on); btn.classList.toggle("on", on);
+      arc.visible = on; marks.forEach(([, sp]) => sp.visible = on); disc.visible = on;
+      const cam = sun.shadow.camera;
+      Object.assign(cam, on ? { left: -45, right: 45, top: 45, bottom: -45 } : orig.box); cam.updateProjectionMatrix();
+      if (on) { infoDay = -1; update(); }
+      else { cancelAnimationFrame(playing); playing = 0; play.textContent = "Toista";
+        setSunDir(orig.dir); sun.intensity = orig.int; sun.color.copy(orig.col); scene.environmentIntensity = orig.envI; if (hemi) hemi.intensity = hemiI;
+        const old = scene.environment; scene.environment = orig.env; if (old && old !== orig.env) old.dispose(); reshadow(); }
+      setTimeout(() => dispatchEvent(new Event("resize")), 50);
+    }
+    const now = new Date(); elD.value = Math.floor((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(now.getFullYear(), 0, 1)) / 864e5) + 1; elT.value = 720;
+    btn.onclick = () => setOpen(!document.body.classList.contains("sun"));
+    document.getElementById("sunClose").onclick = () => setOpen(false);
+    elD.oninput = elT.oninput = update;
+    document.querySelectorAll("#sunPanel .qb button[data-d]").forEach(b => b.onclick = () => { elD.value = b.dataset.d; update(); });
+    play.onclick = () => {
+      if (playing) { cancelAnimationFrame(playing); playing = 0; play.textContent = "Toista"; return; }
+      play.textContent = "Pysäytä"; let t0 = performance.now(), m0 = +elT.value;
+      const step = t => { elT.value = (m0 + (t - t0) / 20000 * 1440) % 1440; update(); playing = requestAnimationFrame(step); };   // vuorokausi 20 sekunnissa
+      playing = requestAnimationFrame(step);
+    };
+  }
+}
+
 // --- riukuaidat oman tontin itä- ja länsirajalla (asiakkaan toive). Rajat MML:n kiinteistöjaotuksesta (data/naapurit.json),
 // rakenne perinteinen lappilainen riukuaita, mitat ARVIO: tolppapari 1,8 m välein, vinot riu'ut 0,4 m välein noin 40° kulmassa, korkeus n. 1,4 m
 {
@@ -619,6 +770,8 @@ function setLookMode(on) {
   controls.minDistance = on ? 0.01 : 0.5;
   controls.enableZoom = !on; controls.enablePan = !on;
   controls.rotateSpeed = on ? -0.35 : 1.0;
+  const hint = document.getElementById("hint"); hint.dataset.ulko ??= hint.textContent;
+  hint.textContent = on ? "Vedä: katso ympärille · Kaksoisnapautus: kävele siihen · Rulla tai nipistys: zoomaa" + (matchMedia("(pointer: fine)").matches ? " · W A S D: kävele" : "") : hint.dataset.ulko;
   controls.maxPolarAngle = on ? Math.PI - 0.05 : THREE.MathUtils.degToRad(88);   // sisällä saa katsoa myös kattoon
 }
 const setFov = v => { camera.fov = THREE.MathUtils.clamp(v, 25, 95); camera.updateProjectionMatrix(); invalidate(); };
@@ -628,6 +781,74 @@ const tDist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].c
 renderer.domElement.addEventListener("touchstart", e => { if (lookMode && e.touches.length === 2) { pinch0 = tDist(e.touches); fov0 = camera.fov; } }, { passive: true });
 renderer.domElement.addEventListener("touchmove", e => { if (lookMode && e.touches.length === 2 && pinch0) setFov(fov0 * pinch0 / tDist(e.touches)); }, { passive: true });
 renderer.domElement.addEventListener("touchend", () => { pinch0 = 0; }, { passive: true });
+// kävelytila sisäkuvissa: kaksoisklikkaus/-napautus lattiaan tai seinään kävelee siihen (seinän eteen jää 0,45 m),
+// tietokoneella myös W A S D / nuolinäppäimet. Silmän korkeus 1,6 m lattiasta, seinien läpi ei kävellä.
+const walkRay = new THREE.Raycaster(), EYE_H = 1.6;
+const walkRoots = () => [talo, sauna, gltf.scene];
+const solidHit = hits => hits.find(h => h.object.isMesh && !h.object.material.transparent && h.object.visible);
+function floorBelow(x, y, z) {
+  walkRay.set(new THREE.Vector3(x, y + 0.3, z), new THREE.Vector3(0, -1, 0)); walkRay.far = 4;
+  const h = solidHit(walkRay.intersectObjects(walkRoots(), true)); walkRay.far = Infinity;
+  return h && h.face && h.face.normal.clone().transformDirection(h.object.matrixWorld).y > 0.6 ? h.point.y : null;
+}
+function walkTo(cx, cy) {
+  const r = renderer.domElement.getBoundingClientRect();
+  walkRay.setFromCamera(new THREE.Vector2((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1), camera);
+  const h = solidHit(walkRay.intersectObjects(walkRoots(), true));
+  if (!h || !h.face || h.distance > 40) return;
+  const n = h.face.normal.clone().transformDirection(h.object.matrixWorld), p = h.point.clone();
+  if (n.y < -0.5) return;                                                  // katto: ei kävellä
+  if (n.y < 0.6) {                                                          // seinä: pysähdytään sen eteen
+    const back = new THREE.Vector3(camera.position.x - p.x, 0, camera.position.z - p.z).normalize();
+    p.addScaledVector(back, 0.45);
+  }
+  const fy = floorBelow(p.x, n.y < 0.6 ? camera.position.y : p.y + 0.5, p.z);
+  const target = new THREE.Vector3(p.x, (fy ?? camera.position.y - EYE_H) + EYE_H, p.z);
+  for (let it = 0; it < 2; it++) for (let k = 0; k < 8; k++) {             // vähintään 0,4 m seiniin ja kalusteisiin
+    const dv = new THREE.Vector3(Math.cos(k * Math.PI / 4), 0, Math.sin(k * Math.PI / 4));
+    walkRay.set(target.clone().setY(target.y - 0.6), dv); walkRay.far = 0.4;
+    const w = solidHit(walkRay.intersectObjects(walkRoots(), true)); walkRay.far = Infinity;
+    if (w) target.addScaledVector(dv, -(0.4 - w.distance));
+  }
+  const fwd = controls.target.clone().sub(camera.position).normalize();
+  anim = { p0: camera.position.clone(), t0: controls.target.clone(), f0: camera.fov, p: target, t: target.clone().addScaledVector(fwd, LOOK_D),
+    f: camera.fov, s: performance.now(), dur: Math.min(1400, 350 + target.distanceTo(camera.position) * 180) };
+  invalidate();
+}
+renderer.domElement.addEventListener("dblclick", e => { if (lookMode) walkTo(e.clientX, e.clientY); });
+let lastTap = { t: 0, x: 0, y: 0 }, tapStart = null;
+renderer.domElement.addEventListener("touchstart", e => { tapStart = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now() } : null; }, { passive: true });
+renderer.domElement.addEventListener("touchend", e => {
+  if (!lookMode || !tapStart || e.touches.length) return;
+  const c = e.changedTouches[0], now = performance.now();
+  if (Math.hypot(c.clientX - tapStart.x, c.clientY - tapStart.y) > 12 || now - tapStart.t > 300) return;   // ei raahaus
+  if (now - lastTap.t < 350 && Math.hypot(c.clientX - lastTap.x, c.clientY - lastTap.y) < 40) { walkTo(c.clientX, c.clientY); lastTap.t = 0; }
+  else lastTap = { t: now, x: c.clientX, y: c.clientY };
+}, { passive: true });
+const keys = new Set();
+addEventListener("keydown", e => { if (lookMode && /^(KeyW|KeyA|KeyS|KeyD|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/.test(e.code) && !(e.target instanceof HTMLInputElement)) { keys.add(e.code); e.preventDefault(); invalidate(); } });
+addEventListener("keyup", e => keys.delete(e.code));
+addEventListener("blur", () => keys.clear());
+let walkT = performance.now();
+function walkStep() {   // kutsutaan joka ruudulla
+  const now = performance.now(), dt = Math.min(0.05, (now - walkT) / 1000); walkT = now;
+  if (!lookMode || !keys.size) return;
+  const f = controls.target.clone().sub(camera.position); f.y = 0; f.normalize();
+  const rgt = new THREE.Vector3(-f.z, 0, f.x), mv = new THREE.Vector3();
+  if (keys.has("KeyW") || keys.has("ArrowUp")) mv.add(f);
+  if (keys.has("KeyS") || keys.has("ArrowDown")) mv.sub(f);
+  if (keys.has("KeyD") || keys.has("ArrowRight")) mv.add(rgt);
+  if (keys.has("KeyA") || keys.has("ArrowLeft")) mv.sub(rgt);
+  if (!mv.lengthSq()) return;
+  mv.normalize();
+  walkRay.set(camera.position.clone().setY(camera.position.y - 0.6), mv); walkRay.far = 0.45;   // seinä edessä?
+  const block = solidHit(walkRay.intersectObjects(walkRoots(), true)); walkRay.far = Infinity;
+  if (block) return;
+  mv.multiplyScalar(1.4 * dt);                                              // 1,4 m/s
+  const fy = floorBelow(camera.position.x + mv.x, camera.position.y - EYE_H + 0.5, camera.position.z + mv.z);
+  if (fy !== null) mv.y = fy + EYE_H - camera.position.y;
+  camera.position.add(mv); controls.target.add(mv); anim = null; invalidate(2);
+}
 function goTo(key, instant) {
   const c = kam.kamerat[key];
   let p = B(...c.pos), f = B(...c.fwd).normalize();
@@ -652,12 +873,13 @@ goTo("Kamera_drooni_tunturit", true);
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); invalidate(); });
 renderer.setAnimationLoop(() => {
   if (anim) {
-    let u = Math.min(1, (performance.now() - anim.s) / 1800); u = u * u * (3 - 2 * u);
+    let u = Math.min(1, (performance.now() - anim.s) / (anim.dur || 1800)); u = u * u * (3 - 2 * u);
     camera.position.lerpVectors(anim.p0, anim.p, u); controls.target.lerpVectors(anim.t0, anim.t, u);
     camera.fov = anim.f0 + (anim.f - anim.f0) * u; camera.updateProjectionMatrix();
     if (u >= 1) anim = null;
     invalidate(2);
   }
+  walkStep();
   controls.update();
   clouds.position.copy(camera.position);
   if (redraw > 0) { redraw--; renderer.render(scene, camera); }
