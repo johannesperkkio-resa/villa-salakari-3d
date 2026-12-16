@@ -536,6 +536,7 @@ inst.forEach(m => { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUp
 const VIEWS = [
   ["Kamera_pihalta", "Pihalta"], ["Kamera_jarvelta", "Järveltä"],
   ["Kamera_sisalta", "Sisältä"], ["Kamera_saunasta", "Saunasta"], ["Kamera_drooni_tunturit", "Tunturit"], ["Kamera_ilmasta", "Ilmasta"],
+  ["Kamera_naapuri_ita", "Itänaapurista"], ["Kamera_naapuri_lansi", "Länsinaapurista"],
 ];
 const box = document.getElementById("views"); let anim = null;
 function goTo(key, instant) {
@@ -544,7 +545,7 @@ function goTo(key, instant) {
   // sisäkamerat seuraavat rakennusta, jos sitä on siirretty tai käännetty
   if (key === "Kamera_sisalta") { p = talo.localToWorld(p); f.applyQuaternion(talo.quaternion); }
   if (key === "Kamera_saunasta") { p = sauna.localToWorld(p.sub(sc0)); f.applyQuaternion(sauna.quaternion); }
-  const inside = key === "Kamera_sisalta" || key === "Kamera_saunasta";
+  const inside = key === "Kamera_sisalta" || key === "Kamera_saunasta" || key.startsWith("Kamera_naapuri");
   const d = inside ? 1.5 : Math.max(20, -p.dot(f));
   const t = p.clone().addScaledVector(f, d);
   [...box.children].forEach(b => b.classList.toggle("on", b.dataset.k === key));
