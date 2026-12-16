@@ -21,7 +21,7 @@
     background: rgba(255,255,255,.85); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); }
   #sauna.open #sToggle { background: #1d2329; color: #fff; }
   #sBody { display: none; margin-bottom: 8px; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.88); backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
-  #sauna.open #sBody { display: block; }
+  #sauna.open #sBody { display: block; max-height: calc(100vh - 90px); overflow-y: auto; }
   #sBody { position: relative; }
   #sBody .t { font-weight: 650; margin: 0 0 6px; }
   #sClose { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border: 0; border-radius: 999px; padding: 0;
@@ -57,7 +57,7 @@
     <button id="sClose" aria-label="Sulje valikko" title="Sulje">×</button>
     <p class="t">Sauna: siirrä</p>
     <label>Matka <input id="sStep" type="number" min="0.1" step="0.5" value="1"> m</label>
-    <div class="pad">
+    <div class="pad" id="sPad">
       <span></span><button data-d="0,1">Pohjoiseen</button><span></span>
       <button data-d="-1,0">Länteen</button><span></span><button data-d="1,0">Itään</button>
       <span></span><button data-d="0,-1">Etelään</button><span></span>
@@ -65,6 +65,13 @@
     <p class="t">Sauna: käännä</p>
     <label>Kulma <input id="sDeg" type="number" min="1" step="5" value="15"> °</label>
     <div class="rot" id="sRot"><button data-r="1">Vastapäivään</button><button data-r="-1">Myötäpäivään</button></div>
+    <p class="t">Päärakennus: siirrä</p>
+    <label>Matka <input id="hStep" type="number" min="0.1" step="0.5" value="1"> m</label>
+    <div class="pad" id="hPad">
+      <span></span><button data-d="0,1">Pohjoiseen</button><span></span>
+      <button data-d="-1,0">Länteen</button><span></span><button data-d="1,0">Itään</button>
+      <span></span><button data-d="0,-1">Etelään</button><span></span>
+    </div>
     <p class="t">Päärakennus: käännä</p>
     <label>Kulma <input id="hDeg" type="number" min="1" step="5" value="15"> °</label>
     <div class="rot" id="hRot"><button data-r="1">Vastapäivään</button><button data-r="-1">Myötäpäivään</button></div>
@@ -73,7 +80,7 @@
   </div>
   <button id="sToggle">Rakennukset: siirrä ja käännä</button>
 </div>
-<div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat suuntaa-antavia, eivät virallisia · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia · Naapurirakennukset yksinkertaistettuja, sijainnit asemapiirroksista</div>
+<div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat suuntaa-antavia, eivät virallisia · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia · Naapurirakennukset yksinkertaistettuja, sijainnit asemapiirroksista · Riukuaidat havainnollistavia</div>
 
 <script type="module">
 import * as THREE from "three";
@@ -311,10 +318,8 @@ function dress(o, group) {
   if (!matCache.has(key)) {
     const m = o.material.clone();
     surface(m, group === "naapuri");
-    // karmit ovat ohuita ja tummia: valokartta näkyisi niissä laikkuina, joten ne jätetään pois
-    if (ao && ch >= 0 && m.name !== "Karmit_musta") { const t = ao.clone(); t.channel = ch; m.aoMap = t; m.aoMapIntensity = 1.0; }
-    // kalusteilla ei ole valokarttaa (laikukas): sisätilan epäsuora valo himmennetään likimäärin
-    if (ao && ch < 0) m.envMapIntensity = (m.envMapIntensity ?? 1) * 0.35;
+    // valokartta vain ulkopinnoille: sisäpinnoilla (ja karmeissa) sen tarkkuus ei riitä, vaan se näkyy ruutukuviona
+    if (ao && ch >= 0 && SURF[m.name]) { const t = ao.clone(); t.channel = ch; m.aoMap = t; m.aoMapIntensity = 1.0; }
     matCache.set(key, m);
   }
   o.material = matCache.get(key);
@@ -323,44 +328,66 @@ sauna.traverse(o => dress(o, "sauna")); talo.traverse(o => dress(o, "talo"));
 gltf.scene.traverse(o => { if (isNeighbour(o)) dress(o, "naapuri"); });
 
 const base0 = footprintMax(0, 0, 0);
-const off = { e: 0, n: 0, deg: 0, talo: 0 };
+const off = { e: 0, n: 0, deg: 0, talo: 0, he: 0, hn: 0 };
+function houseGroundMax() {   // korkein maa päärakennuksen räystäsalan alla (siirto ja kierto huomioiden), Blenderin x/y
+  const r = THREE.MathUtils.degToRad(off.talo), c = Math.cos(r), s = Math.sin(r);
+  let m = -1e9;
+  for (let a = 0; a <= 4; a++) for (let b = 0; b <= 4; b++) {
+    const lx = -8.6 + 17.2 * a / 4, lz = -5.7 + 11.4 * b / 4;
+    m = Math.max(m, ground(lx * c + lz * s + off.he, -(-lx * s + lz * c) + off.hn));
+  }
+  return m;
+}
+const houseBase0 = houseGroundMax();
 const fmt = v => Math.abs(v).toLocaleString("fi-FI", { maximumFractionDigits: 1 });
 const rotTxt = d => `${fmt(d)}° ${d > 0 ? "vastapäivään" : "myötäpäivään"}`;
 function houseBox() {   // päärakennuksen räystäiden rajat (x ±8,6, y ±5,7) käännettynä, akselien suuntainen laatikko
   const r = THREE.MathUtils.degToRad(off.talo), c = Math.cos(r), s = Math.sin(r), b = new THREE.Box3();
   for (const [x, z] of [[-8.6, -5.7], [8.6, -5.7], [8.6, 5.7], [-8.6, 5.7]]) b.expandByPoint(new THREE.Vector3(x * c + z * s, 0, -x * s + z * c));
-  b.min.y = -5; b.max.y = 10; return b;
+  b.translate(new THREE.Vector3(off.he, 0, -off.hn)); b.min.y = -5; b.max.y = 10; return b;
 }
 function placeSauna() {
   const dz = footprintMax(off.e, off.n, off.deg) - base0;
   sauna.position.set(sc0.x + off.e, dz, sc0.z - off.n);
   sauna.rotation.y = THREE.MathUtils.degToRad(off.deg);
   sauna.updateMatrixWorld(true);
-  talo.rotation.y = THREE.MathUtils.degToRad(off.talo); talo.updateMatrixWorld(true);
+  talo.rotation.y = THREE.MathUtils.degToRad(off.talo);
+  const hdz = off.he || off.hn ? houseGroundMax() - houseBase0 : 0;
+  talo.position.set(off.he, hdz, -off.hn); talo.updateMatrixWorld(true);
   const t = [];
   if (off.n) t.push(`${fmt(off.n)} m ${off.n > 0 ? "pohjoiseen" : "etelään"}`);
   if (off.e) t.push(`${fmt(off.e)} m ${off.e > 0 ? "itään" : "länteen"}`);
   const lines = [];
   if (t.length) lines.push("Sauna siirretty " + t.join(", "));
   if (off.deg) lines.push("Sauna käännetty " + rotTxt(off.deg));
+  const th = [];
+  if (off.hn) th.push(`${fmt(off.hn)} m ${off.hn > 0 ? "pohjoiseen" : "etelään"}`);
+  if (off.he) th.push(`${fmt(off.he)} m ${off.he > 0 ? "itään" : "länteen"}`);
+  if (th.length) lines.push("Päärakennus siirretty " + th.join(", "));
   if (off.talo) lines.push("Päärakennus käännetty " + rotTxt(off.talo));
   if (!lines.length) lines.push("Alkuperäiset paikat");
   const hb = new THREE.Box3().setFromObject(sauna), house = houseBox();
   const gap = Math.hypot(Math.max(0, house.min.x - hb.max.x, hb.min.x - house.max.x), Math.max(0, house.min.z - hb.max.z, hb.min.z - house.max.z));
   const approx = off.deg % 90 || off.talo % 90;
   document.getElementById("sInfo").innerHTML = lines.join("<br>") +
-    `<br>Rakennusten väli räystäistä${approx ? " (noin)" : ""}: ${fmt(gap)} m` + (Math.abs(dz) > 0.05 ? `<br>Saunan korkeus maaston mukaan: ${dz > 0 ? "+" : "−"}${fmt(dz)} m` : "");
+    `<br>Rakennusten väli räystäistä${approx ? " (noin)" : ""}: ${fmt(gap)} m` + (Math.abs(dz) > 0.05 ? `<br>Saunan korkeus maaston mukaan: ${dz > 0 ? "+" : "−"}${fmt(dz)} m` : "") +
+    (Math.abs(hdz) > 0.05 ? `<br>Päärakennuksen korkeus maaston mukaan: ${hdz > 0 ? "+" : "−"}${fmt(hdz)} m` : "");
   const h = [];
   if (off.e || off.n || off.deg) h.push(`sauna=${off.e.toFixed(1)},${off.n.toFixed(1)},${off.deg.toFixed(0)}`);
-  if (off.talo) h.push(`talo=${off.talo.toFixed(0)}`);
+  if (off.talo || off.he || off.hn) h.push(`talo=${off.talo.toFixed(0)}` + (off.he || off.hn ? `,${off.he.toFixed(1)},${off.hn.toFixed(1)}` : ""));
   history.replaceState(null, "", h.length ? "#" + h.join("&") : location.pathname + location.search);
 }
 const hm = location.hash.match(/sauna=(-?[\d.]+),(-?[\d.]+)(?:,(-?[\d.]+))?/);
 if (hm) { off.e = +hm[1]; off.n = +hm[2]; off.deg = +(hm[3] || 0); }
-const ht = location.hash.match(/talo=(-?[\d.]+)/);
-if (ht) off.talo = +ht[1];
+const ht = location.hash.match(/talo=(-?[\d.]+)(?:,(-?[\d.]+),(-?[\d.]+))?/);
+if (ht) { off.talo = +ht[1]; off.he = +(ht[2] || 0); off.hn = +(ht[3] || 0); }
 const num = id => Math.max(0, parseFloat(String(document.getElementById(id).value).replace(",", ".")) || 0);
-document.querySelectorAll("#sauna .pad button").forEach(b => b.onclick = () => {
+document.querySelectorAll("#hPad button").forEach(b => b.onclick = () => {
+  const st = num("hStep"), [dx, dy] = b.dataset.d.split(",").map(Number);
+  off.he = Math.round((off.he + dx * st) * 10) / 10; off.hn = Math.round((off.hn + dy * st) * 10) / 10;
+  placeSauna();
+});
+document.querySelectorAll("#sPad button").forEach(b => b.onclick = () => {
   const st = num("sStep"), [dx, dy] = b.dataset.d.split(",").map(Number);
   off.e = Math.round((off.e + dx * st) * 10) / 10; off.n = Math.round((off.n + dy * st) * 10) / 10;
   placeSauna();
@@ -368,10 +395,37 @@ document.querySelectorAll("#sauna .pad button").forEach(b => b.onclick = () => {
 const wrap = d => Math.round((((d + 180) % 360 + 360) % 360 - 180) * 10) / 10;   // -180…180
 document.querySelectorAll("#sRot button").forEach(b => b.onclick = () => { off.deg = wrap(off.deg + Number(b.dataset.r) * num("sDeg")); placeSauna(); });
 document.querySelectorAll("#hRot button").forEach(b => b.onclick = () => { off.talo = wrap(off.talo + Number(b.dataset.r) * num("hDeg")); placeSauna(); });
-document.getElementById("sReset").onclick = () => { off.e = off.n = off.deg = off.talo = 0; placeSauna(); };
+document.getElementById("sReset").onclick = () => { off.e = off.n = off.deg = off.talo = off.he = off.hn = 0; placeSauna(); };
 document.getElementById("sToggle").onclick = () => document.getElementById("sauna").classList.toggle("open");
 document.getElementById("sClose").onclick = () => document.getElementById("sauna").classList.remove("open");
 placeSauna();
+
+// --- riukuaidat oman tontin itä- ja länsirajalla (asiakkaan toive). Rajat MML:n kiinteistöjaotuksesta (data/naapurit.json),
+// rakenne perinteinen lappilainen riukuaita, mitat ARVIO: tolppapari 1,8 m välein, vinot riu'ut 0,4 m välein noin 40° kulmassa, korkeus n. 1,4 m
+{
+  const RAJAT = [[[10.47, 24.41], [9.03, -30.33]], [[-28.31, -29.04], [-27.87, 26.47]]];   // itäraja, länsiraja (Blenderin x/y)
+  const tolpat = [], riuut = [], up = new THREE.Vector3(0, 1, 0);
+  let rs = 7; const rr = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
+  for (const [[x0, y0], [x1, y1]] of RAJAT) {
+    const L = Math.hypot(x1 - x0, y1 - y0), ux = (x1 - x0) / L, uy = (y1 - y0) / L, nx = -uy, ny = ux;
+    for (let d = 0.3; d <= L - 0.3; d += 1.8) for (const sgn of [-1, 1]) {           // tolppapari riukujen molemmin puolin
+      const x = x0 + ux * d + nx * 0.07 * sgn, y = y0 + uy * d + ny * 0.07 * sgn;
+      tolpat.push({ a: B(x, y, ground(x, y) - 0.2), b: B(x + nx * 0.03 * sgn, y + ny * 0.03 * sgn, ground(x, y) + 1.65 + rr() * 0.15), r: 0.045 });
+    }
+    const len = 2.4, ang = THREE.MathUtils.degToRad(40), run = len * Math.cos(ang), rise = len * Math.sin(ang);
+    for (let d = 0; d + run <= L; d += 0.4) {                                          // riu'ut nojaavat edelliseen ja tolppiin
+      const xa = x0 + ux * d, ya = y0 + uy * d, xb = xa + ux * run, yb = ya + uy * run, j = (rr() - 0.5) * 0.04;
+      riuut.push({ a: B(xa + nx * j, ya + ny * j, ground(xa, ya) + 0.05), b: B(xb - nx * j, yb - ny * j, ground(xa, ya) + 0.05 + rise), r: 0.035 + rr() * 0.01 });
+    }
+  }
+  const puu = new THREE.MeshStandardMaterial({ color: 0x57514a, roughness: 0.95, metalness: 0, envMapIntensity: 0.4 });   // harmaantunut puu
+  const geo = new THREE.CylinderGeometry(1, 1, 1, 6); geo.translate(0, 0.5, 0);
+  for (const [list, name] of [[tolpat, "Riukuaita_tolpat"], [riuut, "Riukuaita_riuut"]]) {
+    const m = new THREE.InstancedMesh(geo, puu, list.length), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), dir = new THREE.Vector3();
+    list.forEach((c, i) => { dir.subVectors(c.b, c.a); S.set(c.r, dir.length(), c.r); Q.setFromUnitVectors(up, dir.normalize()); m.setMatrixAt(i, M.compose(c.a, Q, S)); });
+    m.castShadow = m.receiveShadow = true; m.name = name; scene.add(m);
+  }
+}
 
 
 // --- puut: kolme lajia instansseina (mänty, kuusi, koivu), korkeus 1 m skaalataan
