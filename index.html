@@ -56,6 +56,9 @@
   #sBody label { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
   #sBody input { width: 64px; padding: 5px 6px; border: 1px solid #c5ccd3; border-radius: 8px; font: inherit; }
   .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 10px; }
+  .len { display: grid; grid-template-columns: 1fr 30px 36px 30px; align-items: center; gap: 4px; margin-bottom: 6px; }
+  .len button { border: 0; border-radius: 8px; padding: 5px 0; font: inherit; cursor: pointer; background: #1d2329; color: #fff; }
+  .len b { text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
   .rot { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 10px; }
   .pad button, .rot button, #sReset { border: 0; border-radius: 8px; padding: 7px 0; font: inherit; font-size: 12px; cursor: pointer; background: #1d2329; color: #fff; }
   #sReset { width: 100%; background: #e3e7eb; color: #1d2329; }
@@ -92,6 +95,10 @@
     <p class="t">Sauna: käännä</p>
     <label>Kulma <input id="sDeg" type="number" min="1" step="5" value="15"> °</label>
     <div class="rot" id="sRot"><button data-r="1">Vastapäivään</button><button data-r="-1">Myötäpäivään</button></div>
+    <p class="t">Sauna: koko</p>
+    <label>Madalla <input id="sLow" type="range" min="0" max="2.5" step="0.1" value="0" style="width:96px"> <span id="sLowL">0 m</span></label>
+    <div class="len"><span>Lyhennä länsipäästä</span><button data-e="w" data-d="-1">−</button><b id="sLenW">0 m</b><button data-e="w" data-d="1">+</button></div>
+    <div class="len"><span>Lyhennä itäpäästä</span><button data-e="e" data-d="-1">−</button><b id="sLenE">0 m</b><button data-e="e" data-d="1">+</button></div>
     <p class="t">Päärakennus: siirrä</p>
     <label>Matka <input id="hStep" type="number" min="0.1" step="0.5" value="1"> m</label>
     <div class="pad" id="hPad">
@@ -330,6 +337,49 @@ const saunaBox = new THREE.Box3(); saunaParts.forEach(o => saunaBox.expandByObje
 const sc0 = saunaBox.getCenter(new THREE.Vector3()); sc0.y = 0;
 const sauna = new THREE.Group(); sauna.name = "Saunarakennus"; sauna.position.copy(sc0); scene.add(sauna); sauna.updateMatrixWorld(true);
 saunaParts.forEach(o => sauna.attach(o));
+// saunan korkeus ja pituus (Johanneksen pyyntö 17.12.): pisteiden muodonmuutos saunan omissa koordinaateissa.
+// Mitat IFC-mallista (Blenderin x itään, z ylös): päädyt x -5,01 / 6,31, välikön väliseinät x 1,59…4,14,
+// lattia z -2,00, seinien yläreuna z 1,40. Katot siirtyvät jäykkinä, seinät/ikkunat/ovet lyhenevät yläosastaan.
+const SK = { W_END: -5.01, E_END: 6.31, V_W: 1.59, V_E: 4.14, FLOOR: -2.0, EAVE: 1.40, MAX_LOW: 2.5, MAX_W: 5, MAX_E: 1 };
+const sk = { low: 0, w: 0, e: 0 };
+const skMeshes = [];
+{
+  sauna.updateMatrixWorld(true);
+  const inv = sauna.matrixWorld.clone().invert(), M = new THREE.Matrix4(), v = new THREE.Vector3();
+  sauna.traverse(o => {
+    if (!o.isMesh) return;
+    const toLocal = M.multiplyMatrices(inv, o.matrixWorld).clone(), back = toLocal.clone().invert();
+    const pos = o.geometry.attributes.position, p0 = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(toLocal); p0.set([v.x + sc0.x, v.y, v.z], 3 * i); }   // takaisin maailman x:ään
+    skMeshes.push({ o, p0, back, roof: /Katto/.test(o.name) || /Katto/.test(o.parent?.name || "") });
+  });
+}
+function skX(x) {   // pituus: pääty siirtyy, välikön ja päädyn välinen osa lyhenee, päätyseinä (0,35 m) pysyy muotoisena
+  const ew = SK.W_END + 0.35, ee = SK.E_END - 0.35;
+  if (sk.w && x < SK.V_W) x = x <= ew ? x + sk.w : SK.V_W - (SK.V_W - x) * (SK.V_W - ew - sk.w) / (SK.V_W - ew);
+  if (sk.e && x > SK.V_E) x = x >= ee ? x - sk.e : SK.V_E + (x - SK.V_E) * (ee - sk.e - SK.V_E) / (ee - SK.V_E);
+  return x;
+}
+function skZ(z) {   // korkeus: alaosa ennallaan, vyöhyke b…räystäs puristuu, räystään yläpuoli laskee kokonaan
+  if (!sk.low) return z;
+  const E = SK.EAVE, E2 = E - sk.low, b = Math.min(SK.FLOOR + 2.0, E2 - 0.3);
+  if (z >= E) return z - sk.low;
+  if (z <= b) return z;
+  return b + (z - b) * (E2 - b) / (E - b);
+}
+function applySaunaSize() {
+  const v = new THREE.Vector3();
+  for (const m of skMeshes) {
+    const pos = m.o.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      // three: x itään, y ylös, z etelään -> Blenderin z = three y
+      let x = m.p0[3 * i], y = m.p0[3 * i + 1], z = m.p0[3 * i + 2];
+      x = skX(x); y = m.roof ? y - sk.low : skZ(y);
+      v.set(x - sc0.x, y, z).applyMatrix4(m.back); pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    pos.needsUpdate = true; m.o.geometry.computeBoundingBox(); m.o.geometry.computeBoundingSphere();
+  }
+}
 // päärakennus (kaikki muut rakennusosat): kääntöpiste katon keskellä = origo
 const talo = new THREE.Group(); talo.name = "Paarakennus"; scene.add(talo);
 const taloParts = []; gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi") && o.parent !== sauna && !isNeighbour(o)) taloParts.push(o); });
@@ -430,6 +480,9 @@ function houseBox() {   // päärakennuksen räystäiden rajat (x ±8,6, y ±5,7
   b.translate(new THREE.Vector3(off.he, 0, -off.hn)); b.min.y = -5; b.max.y = 10; return b;
 }
 function placeSauna() {
+  applySaunaSize();
+  document.getElementById("sLowL").textContent = sk.low ? `−${fmt(sk.low)} m` : "0 m";
+  document.getElementById("sLenW").textContent = `${sk.w} m`; document.getElementById("sLenE").textContent = `${sk.e} m`;
   const dz = footprintMax(off.e, off.n, off.deg) - base0;
   sauna.position.set(sc0.x + off.e, dz, sc0.z - off.n);
   sauna.rotation.y = THREE.MathUtils.degToRad(off.deg);
@@ -449,6 +502,11 @@ function placeSauna() {
   if (off.he) th.push(`${fmt(off.he)} m ${off.he > 0 ? "itään" : "länteen"}`);
   if (th.length) lines.push("Päärakennus siirretty " + th.join(", "));
   if (off.talo) lines.push("Päärakennus käännetty " + rotTxt(off.talo));
+  const sz = [];
+  if (sk.low) sz.push(`madallettu ${fmt(sk.low)} m`);
+  if (sk.w) sz.push(`lyhennetty ${sk.w} m länsipäästä`);
+  if (sk.e) sz.push(`lyhennetty ${sk.e} m itäpäästä`);
+  if (sz.length) lines.push("Sauna " + sz.join(", "));
   if (!lines.length) lines.push("Alkuperäiset paikat");
   const hb = new THREE.Box3().setFromObject(sauna), house = houseBox();
   const gap = Math.hypot(Math.max(0, house.min.x - hb.max.x, hb.min.x - house.max.x), Math.max(0, house.min.z - hb.max.z, hb.min.z - house.max.z));
@@ -458,6 +516,7 @@ function placeSauna() {
     (Math.abs(hdz) > 0.05 ? `<br>Päärakennuksen korkeus maaston mukaan: ${hdz > 0 ? "+" : "−"}${fmt(hdz)} m` : "");
   const h = [];
   if (off.e || off.n || off.deg) h.push(`sauna=${off.e.toFixed(1)},${off.n.toFixed(1)},${off.deg.toFixed(0)}`);
+  if (sk.low || sk.w || sk.e) h.push(`saunakoko=${sk.low.toFixed(1)},${sk.w},${sk.e}`);
   if (off.talo || off.he || off.hn) h.push(`talo=${off.talo.toFixed(0)}` + (off.he || off.hn ? `,${off.he.toFixed(1)},${off.hn.toFixed(1)}` : ""));
   history.replaceState(null, "", h.length ? "#" + h.join("&") : location.pathname + location.search);
 }
@@ -479,7 +538,14 @@ document.querySelectorAll("#sPad button").forEach(b => b.onclick = () => {
 const wrap = d => Math.round((((d + 180) % 360 + 360) % 360 - 180) * 10) / 10;   // -180…180
 document.querySelectorAll("#sRot button").forEach(b => b.onclick = () => { off.deg = wrap(off.deg + Number(b.dataset.r) * num("sDeg")); placeSauna(); });
 document.querySelectorAll("#hRot button").forEach(b => b.onclick = () => { off.talo = wrap(off.talo + Number(b.dataset.r) * num("hDeg")); placeSauna(); });
-document.getElementById("sReset").onclick = () => { off.e = off.n = off.deg = off.talo = off.he = off.hn = 0; placeSauna(); };
+document.getElementById("sReset").onclick = () => { off.e = off.n = off.deg = off.talo = off.he = off.hn = 0; sk.low = sk.w = sk.e = 0; document.getElementById("sLow").value = 0; placeSauna(); };
+const hk = location.hash.match(/saunakoko=([\d.]+),(\d+),(\d+)/);
+if (hk) { sk.low = Math.min(SK.MAX_LOW, +hk[1]); sk.w = Math.min(SK.MAX_W, +hk[2]); sk.e = Math.min(SK.MAX_E, +hk[3]); document.getElementById("sLow").value = sk.low; }
+document.getElementById("sLow").oninput = e => { sk.low = Math.round(+e.target.value * 10) / 10; placeSauna(); };
+document.querySelectorAll(".len button").forEach(b => b.onclick = () => {
+  const k = b.dataset.e, max = k === "w" ? SK.MAX_W : SK.MAX_E;
+  sk[k] = Math.max(0, Math.min(max, sk[k] + Number(b.dataset.d))); placeSauna();
+});
 document.getElementById("sToggle").onclick = () => document.getElementById("sauna").classList.toggle("open");
 // koko näytön tila: piilottaa napit (toimii kaikkialla); lisäksi selaimen koko näyttö, jos tuettu (ei iPhonen Safarissa)
 const fsBtn = document.getElementById("fsBtn"), docEl = document.documentElement;

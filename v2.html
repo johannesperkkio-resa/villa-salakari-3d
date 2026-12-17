@@ -141,6 +141,8 @@
 
 <script type="module">
 import * as THREE from "three";
+// suora linkki panoraamaan: v2.html#pano=sisalta tai #pano=tunturit (luetaan ennen kuin sivu kirjoittaa osoitteen uudelleen)
+const PANO_LINK = (location.hash.match(/pano=(sisalta|tunturit)/) || [])[1];
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
@@ -967,6 +969,7 @@ for (const [k, label] of VIEWS) {
 }
 controls.addEventListener("start", () => { anim = null; [...box.children].forEach(b => b.classList.remove("on")); });
 goTo("Kamera_drooni_tunturit", true);
+if (PANO_LINK) { const k = PANO_LINK === "sisalta" ? "Kamera_sisalta" : "Kamera_drooni_tunturit"; goTo(k, true); openPano(k); }
 
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); invalidate(); });
 renderer.setAnimationLoop(() => {
