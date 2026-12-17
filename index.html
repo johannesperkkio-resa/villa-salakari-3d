@@ -134,7 +134,7 @@
   <div id="sunInfo"></div>
 </div>
 <div id="mBar"><span id="mTxt">Napauta kahta kohtaa</span><button id="mClear">Tyhjennä</button><button id="mDone">Valmis</button></div>
-<div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat suuntaa-antavia, eivät virallisia · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia · Naapurirakennukset yksinkertaistettuja, sijainnit asemapiirroksista · Riukuaidat havainnollistavia</div>
+<div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat MML:n kiinteistöjaotuksesta, eivät virallinen mittaus · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia · Naapurirakennukset yksinkertaistettuja, sijainnit asemapiirroksista · Riukuaidat havainnollistavia</div>
 
 <script type="module">
 import * as THREE from "three";
@@ -310,7 +310,48 @@ rg.setAttribute("uv", new THREE.BufferAttribute(ruv, 2));
 const rajat = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ map: trTex, transparent: true, depthWrite: false, toneMapped: false }));
 rajat.renderOrder = 2; rajat.visible = false; rajat.name = "Tonttirajat"; scene.add(rajat);
 const tBtn = document.getElementById("tToggle");
-tBtn.onclick = () => { rajat.visible = !rajat.visible; tBtn.classList.toggle("on", rajat.visible); };
+// kiinteistörajat vektoreina (MML:n avoin kiinteistöjaotus, palstat ja rajamerkit, data/kiinteistorajat.json):
+// maaston myötäiset nauhat, oma tontti keltaisena sivujen mittoineen, rajamerkit pylväinä. Rasterikuva jää varalle.
+const kRajat = new THREE.Group(); kRajat.name = "Kiinteistorajat"; kRajat.visible = false; scene.add(kRajat);
+const KR = await fetch("data/kiinteistorajat.json").then(r => r.ok ? r.json() : null).catch(() => null);
+if (KR) {
+  const gy = (x, y) => ground(x, y);
+  const ribbon = (pts, w, color) => {
+    const pos = [], idx = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(L / 1.0));
+      const nx = -(y1 - y0) / L * w / 2, ny = (x1 - x0) / L * w / 2;
+      for (let k = 0; k <= n; k++) {
+        const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n, z = gy(x, y) + 0.12, b = pos.length / 3;
+        pos.push(...B(x + nx, y + ny, z).toArray(), ...B(x - nx, y - ny, z).toArray());
+        if (k) idx.push(b - 2, b - 1, b, b - 1, b + 1, b);
+      }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4 }));
+    m.renderOrder = 3; return m;
+  };
+  const tag = text => {
+    const c = document.createElement("canvas"), g = c.getContext("2d"); g.font = "600 30px system-ui, sans-serif";
+    const w = Math.ceil(g.measureText(text).width) + 24; c.width = w; c.height = 44;
+    g.fillStyle = "rgba(29,35,41,.85)"; g.beginPath(); g.roundRect(0, 0, w, 44, 22); g.fill();
+    g.fillStyle = "#ffd23f"; g.font = "600 30px system-ui, sans-serif"; g.textBaseline = "middle"; g.fillText(text, 12, 23);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), sizeAttenuation: false, depthTest: false, toneMapped: false }));
+    sp.scale.set(0.022 * w / 44, 0.022, 1); sp.renderOrder = 12; return sp;
+  };
+  for (const pl of KR.palstat) {
+    kRajat.add(ribbon(pl.piste, pl.oma ? 0.35 : 0.2, pl.oma ? 0xffd23f : 0xf2f2f2));
+    if (pl.oma) for (let i = 0; i < pl.piste.length - 1; i++) {
+      const [x0, y0] = pl.piste[i], [x1, y1] = pl.piste[i + 1], L = Math.hypot(x1 - x0, y1 - y0);
+      const t = tag(`${L.toFixed(1).replace(".", ",")} m`), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      t.position.copy(B(mx, my, gy(mx, my) + 1.2)); kRajat.add(t);
+    }
+  }
+  const post = new THREE.CylinderGeometry(0.06, 0.06, 0.6, 8); post.translate(0, 0.3, 0);
+  const postM = new THREE.MeshBasicMaterial({ color: 0xffd23f, toneMapped: false });
+  for (const [x, y] of KR.rajamerkit) { const m = new THREE.Mesh(post, postM); m.position.copy(B(x, y, gy(x, y))); kRajat.add(m); }
+}
+tBtn.onclick = () => { const on = !(KR ? kRajat.visible : rajat.visible); if (KR) kRajat.visible = on; else rajat.visible = on; tBtn.classList.toggle("on", on); invalidate(); };
 
 // --- talo, sauna ja järvi (arkkitehdin IFC-malli Blenderin kautta)
 const draco = new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
@@ -469,11 +510,12 @@ gltf.scene.traverse(o => { if (isNeighbour(o)) dress(o, "naapuri"); });
 
 const base0 = footprintMax(0, 0, 0);
 const off = { e: 0, n: 0, deg: 0, talo: 0, he: 0, hn: 0 };
+const HC = [-0.25, 0.28];   // päärakennuksen keskipiste mallissa (asemapiirroksen mukainen sijaintikorjaus 17.12.2026)
 function houseGroundMax() {   // korkein maa päärakennuksen räystäsalan alla (siirto ja kierto huomioiden), Blenderin x/y
   const r = THREE.MathUtils.degToRad(off.talo), c = Math.cos(r), s = Math.sin(r);
   let m = -1e9;
   for (let a = 0; a <= 4; a++) for (let b = 0; b <= 4; b++) {
-    const lx = -8.6 + 17.2 * a / 4, lz = -5.7 + 11.4 * b / 4;
+    const lx = -8.6 + 17.2 * a / 4 + HC[0], lz = -5.7 + 11.4 * b / 4 - HC[1];
     m = Math.max(m, ground(lx * c + lz * s + off.he, -(-lx * s + lz * c) + off.hn));
   }
   return m;
@@ -483,7 +525,8 @@ const fmt = v => Math.abs(v).toLocaleString("fi-FI", { maximumFractionDigits: 1 
 const rotTxt = d => `${fmt(d)}° ${d > 0 ? "vastapäivään" : "myötäpäivään"}`;
 function houseBox() {   // päärakennuksen räystäiden rajat (x ±8,6, y ±5,7) käännettynä, akselien suuntainen laatikko
   const r = THREE.MathUtils.degToRad(off.talo), c = Math.cos(r), s = Math.sin(r), b = new THREE.Box3();
-  for (const [x, z] of [[-8.6, -5.7], [8.6, -5.7], [8.6, 5.7], [-8.6, 5.7]]) b.expandByPoint(new THREE.Vector3(x * c + z * s, 0, -x * s + z * c));
+  for (const [x0, z0] of [[-8.6, -5.7], [8.6, -5.7], [8.6, 5.7], [-8.6, 5.7]]) { const x = x0 + HC[0], z = z0 - HC[1];   // HC: talon keskipiste (Blenderin x/y)
+    b.expandByPoint(new THREE.Vector3(x * c + z * s, 0, -x * s + z * c)); }
   b.translate(new THREE.Vector3(off.he, 0, -off.hn)); b.min.y = -5; b.max.y = 10; return b;
 }
 function placeSauna() {
@@ -750,10 +793,11 @@ let measuring = false;
   });
 }
 
-// --- riukuaidat oman tontin itä- ja länsirajalla (asiakkaan toive). Rajat MML:n kiinteistöjaotuksesta (data/naapurit.json),
+// --- riukuaidat oman tontin itä- ja länsirajalla (asiakkaan toive). Rajat MML:n kiinteistöjaotuksen vektoriaineistosta (data/mml_tontit.json),
 // rakenne perinteinen lappilainen riukuaita, mitat ARVIO: tolppapari 1,8 m välein, vinot riu'ut 0,4 m välein noin 40° kulmassa, korkeus n. 1,4 m
 {
-  const RAJAT = [[[10.47, 24.41], [9.03, -30.33]], [[-28.31, -29.04], [-27.87, 26.47]]];   // itäraja, länsiraja (Blenderin x/y)
+  // MML:n kiinteistöjaotuksen vektoriaineisto (palsta 47-403-16-2, rajamerkit 29/22 itä, 62/73 länsi, tarkkuus 0,1 m)
+  const RAJAT = [[[11.53, 25.08], [9.74, -30.16]], [[-29.35, -29.40], [-28.39, 27.29]]];   // itäraja, länsiraja (Blenderin x/y)
   const tolpat = [], riuut = [], up = new THREE.Vector3(0, 1, 0);
   let rs = 7; const rr = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
   for (const [[x0, y0], [x1, y1]] of RAJAT) {
