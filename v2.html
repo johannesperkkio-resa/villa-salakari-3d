@@ -70,7 +70,7 @@
   #pano canvas:active { cursor: grabbing; }
   #panoClose { position: fixed; top: 60px; right: 12px; width: 40px; height: 40px; border: 0; border-radius: 999px; padding: 0; cursor: pointer;
     font: inherit; font-size: 22px; line-height: 40px; background: rgba(255,255,255,.85); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); z-index: 5; }
-  #panoNote { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); padding: 5px 12px; border-radius: 999px; font-size: 12px; white-space: nowrap;
+  #panoNote { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); padding: 5px 12px; border-radius: 999px; font-size: 12px; white-space: normal; text-align: center; max-width: 92vw; width: max-content;
     background: rgba(29,35,41,.62); color: #fff; z-index: 5; pointer-events: none; }
   #panoLoad { position: fixed; inset: 0; display: grid; place-items: center; font-size: 15px; pointer-events: none; }
   body.fs #panoClose { display: none; }
@@ -939,6 +939,9 @@ const hintEl = document.getElementById("hint");
 async function openPano(key) {
   if (!pano) panoInit();
   const c = kam.kamerat[key];
+  document.getElementById("panoNote").textContent = key === "Kamera_sisalta"
+    ? "Panoraama rakennusten alkuperäisillä paikoilla · Sisäkuva viimeistelty tekoälyllä, yksityiskohdat voivat poiketa suunnitelmasta"
+    : "Panoraama rakennusten alkuperäisillä paikoilla";
   pano.key = key; pano.lon = 0; pano.lat = Math.asin(THREE.MathUtils.clamp(c.fwd[2], -1, 1));   // aloitus: kameran alkuperäinen katsesuunta
   panoFov(innerWidth < innerHeight ? 80 : 70);
   document.body.classList.add("pano");
