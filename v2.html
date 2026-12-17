@@ -941,7 +941,7 @@ async function openPano(key) {
   const c = kam.kamerat[key];
   document.getElementById("panoNote").textContent = key === "Kamera_sisalta"
     ? "Panoraama rakennusten alkuperäisillä paikoilla · Sisäkuva viimeistelty tekoälyllä, yksityiskohdat voivat poiketa suunnitelmasta"
-    : "Panoraama rakennusten alkuperäisillä paikoilla";
+    : "Panoraama rakennusten alkuperäisillä paikoilla · Maisema viimeistelty tekoälyllä, yksityiskohdat voivat poiketa todellisuudesta";
   pano.key = key; pano.lon = 0; pano.lat = Math.asin(THREE.MathUtils.clamp(c.fwd[2], -1, 1));   // aloitus: kameran alkuperäinen katsesuunta
   panoFov(innerWidth < innerHeight ? 80 : 70);
   document.body.classList.add("pano");
