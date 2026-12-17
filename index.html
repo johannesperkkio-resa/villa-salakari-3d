@@ -72,6 +72,20 @@
   @media (max-width: 600px) { #credits { right: 12px; bottom: 4px; font-size: 9px; } #sauna { bottom: 30px; width: 200px; } #sBody { padding: 10px; } }
   #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #b9c7d6; font-size: 15px; transition: opacity .6s; }
   #loading.done { opacity: 0; pointer-events: none; }
+  /* 360°-panoraamat Sisältä- ja Tunturit-kohdissa (ennen versio 2) */
+  #ui { z-index: 6; }
+  #pano { display: none; position: fixed; inset: 0; z-index: 4; background: #b9c7d6; }
+  body.pano #pano { display: block; }
+  body.pano #sauna, body.pano #sunPanel, body.pano #toggles { display: none; }
+  #pano canvas { width: 100%; height: 100%; cursor: grab; }
+  #pano canvas:active { cursor: grabbing; }
+  #panoClose { position: fixed; top: 60px; right: 12px; width: 40px; height: 40px; border: 0; border-radius: 999px; padding: 0; cursor: pointer;
+    font: inherit; font-size: 22px; line-height: 40px; background: rgba(255,255,255,.85); color: #1d2329; backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.15); z-index: 5; }
+  #panoNote { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); padding: 5px 12px; border-radius: 999px; font-size: 12px; white-space: normal; text-align: center; max-width: 92vw; width: max-content;
+    background: rgba(29,35,41,.62); color: #fff; z-index: 5; pointer-events: none; }
+  #panoLoad { position: fixed; inset: 0; display: grid; place-items: center; font-size: 15px; pointer-events: none; }
+  body.fs #panoClose { display: none; }
+  @media (max-width: 600px) { #panoNote { bottom: 26px; font-size: 11px; } }
 </style>
 <script type="importmap">
 { "imports": {
@@ -134,10 +148,15 @@
   <div id="sunInfo"></div>
 </div>
 <div id="mBar"><span id="mTxt">Napauta kahta kohtaa</span><button id="mClear">Tyhjennä</button><button id="mDone">Valmis</button></div>
+<div id="pano" aria-label="360°-panoraama"><div id="panoLoad">Ladataan panoraamaa…</div>
+  <button id="panoClose" aria-label="Takaisin 3D-malliin" title="Takaisin 3D-malliin (Esc)">×</button>
+  <div id="panoNote">Panoraama rakennusten alkuperäisillä paikoilla</div></div>
 <div id="credits">Maastoaineisto, ilmakuvat ja kiinteistörajat: Maanmittauslaitos, CC BY 4.0 · Tonttirajat MML:n kiinteistöjaotuksesta, eivät virallinen mittaus · Arkkitehtisuunnittelu: MINIMO Arkkitehdit · Puiden paikat ovat suuntaa-antavia · Naapurirakennukset yksinkertaistettuja, sijainnit asemapiirroksista · Riukuaidat havainnollistavia</div>
 
 <script type="module">
 import * as THREE from "three";
+// suora linkki panoraamaan: index.html#pano=sisalta (myös vanha v2.html ohjaa tänne) tai #pano=tunturit (luetaan ennen kuin sivu kirjoittaa osoitteen uudelleen)
+const PANO_LINK = (location.hash.match(/pano=(sisalta|tunturit)/) || [])[1];
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
@@ -1034,12 +1053,98 @@ function goTo(key, instant) {
   if (instant) { camera.position.copy(p); controls.target.copy(t); camera.fov = c.fov; camera.updateProjectionMatrix(); return; }
   anim = { p0: camera.position.clone(), t0: controls.target.clone(), f0: camera.fov, p, t, f: c.fov, s: performance.now() };
 }
+// --- 360°-panoraamat: Sisältä ja Tunturit avautuvat viimeistellyinä panoraamoina (Blender + Gemini Nano Banana + Real-ESRGAN);
+// ×/Esc vie 3D-malliin samaan kohtaan (sisällä kävelytila).
+// Kuvan keskikohta = kameran alkuperäinen katsesuunta vaakatasossa, horisontti kuvan puolivälissä.
+const PANOS = { Kamera_sisalta: "data/pano_sisalta.jpg", Kamera_drooni_tunturit: "data/pano_tunturit.jpg" };
+const panoEl = document.getElementById("pano"), panoLoad = document.getElementById("panoLoad");
+let pano = null;   // { renderer, scene, camera, mat, lon, lat, key }
+const panoTex = {};
+function panoInit() {
+  const r = new THREE.WebGLRenderer({ antialias: false });
+  r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.setSize(innerWidth, innerHeight);
+  panoEl.insertBefore(r.domElement, panoEl.firstChild);
+  const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 100);
+  cam.rotation.order = "YXZ";
+  // suunta lasketaan joka pikselille erikseen: ei saumaa eikä napojen venymää
+  const mat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { tex: { value: null } },
+    vertexShader: "varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `uniform sampler2D tex; varying vec3 vDir;
+      void main(){ vec3 d = normalize(vDir);
+        vec2 uv = vec2(0.5 + atan(d.x, -d.z) / 6.2831853, 0.5 + asin(clamp(d.y, -1.0, 1.0)) / 3.1415927);
+        gl_FragColor = vec4(texture2D(tex, uv).rgb, 1.0); }` });
+  s.add(new THREE.Mesh(new THREE.SphereGeometry(10, 64, 32), mat));
+  pano = { renderer: r, scene: s, camera: cam, mat, lon: 0, lat: 0, key: null, dirty: true };
+  const el = r.domElement; let drag = null, pinch = 0, fovP = 0;
+  const pts = new Map();
+  el.addEventListener("pointerdown", e => { el.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); drag = { x: e.clientX, y: e.clientY };
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); fovP = cam.fov; } });
+  el.addEventListener("pointermove", e => {
+    if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e);
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch) panoFov(fovP * pinch / d); return; }
+    if (!drag) return;
+    const k = THREE.MathUtils.degToRad(cam.fov) / innerHeight;   // raahaus "tarttuu" kuvaan
+    pano.lon -= (e.clientX - drag.x) * k; pano.lat = THREE.MathUtils.clamp(pano.lat + (e.clientY - drag.y) * k, -1.5, 1.5);
+    drag = { x: e.clientX, y: e.clientY }; pano.dirty = true; });
+  const up = e => { pts.delete(e.pointerId); pinch = 0; drag = pts.size === 1 ? { x: [...pts.values()][0].clientX, y: [...pts.values()][0].clientY } : null; };
+  el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  el.addEventListener("wheel", e => { e.preventDefault(); panoFov(cam.fov * Math.exp(e.deltaY * 0.001)); }, { passive: false });
+  el.style.touchAction = "none";
+  addEventListener("resize", () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); r.setSize(innerWidth, innerHeight); pano.dirty = true; });
+  r.setAnimationLoop(() => {
+    if (!document.body.classList.contains("pano") || !pano.dirty || !pano.mat.uniforms.tex.value) return;
+    pano.dirty = false; cam.rotation.set(pano.lat, -pano.lon, 0); r.render(s, cam);
+  });
+}
+function panoFov(v) { pano.camera.fov = THREE.MathUtils.clamp(v, 30, 100); pano.camera.updateProjectionMatrix(); pano.dirty = true; }
+function loadPanoTex(url) {
+  return panoTex[url] ??= new Promise((ok, fail) => new THREE.TextureLoader().load(url, t => {
+    t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter;
+    const max = pano.renderer.capabilities.maxTextureSize;
+    if (t.image.width > max) {   // vanhat puhelimet: pienennetään kuva näytönohjaimen rajaan
+      const c = document.createElement("canvas"); c.width = max; c.height = max / 2;
+      c.getContext("2d").drawImage(t.image, 0, 0, c.width, c.height); t.image = c;
+    }
+    ok(t); }, undefined, fail));
+}
+const hintEl = document.getElementById("hint");
+async function openPano(key) {
+  if (!pano) panoInit();
+  const c = kam.kamerat[key];
+  document.getElementById("panoNote").textContent = key === "Kamera_sisalta"
+    ? "Panoraama rakennusten alkuperäisillä paikoilla · Sisäkuva viimeistelty tekoälyllä, yksityiskohdat voivat poiketa suunnitelmasta"
+    : "Panoraama rakennusten alkuperäisillä paikoilla · Maisema viimeistelty tekoälyllä, yksityiskohdat voivat poiketa todellisuudesta";
+  pano.key = key; pano.lon = 0; pano.lat = Math.asin(THREE.MathUtils.clamp(c.fwd[2], -1, 1));   // aloitus: kameran alkuperäinen katsesuunta
+  panoFov(innerWidth < innerHeight ? 80 : 70);
+  document.body.classList.add("pano");
+  hintEl.dataset.ulko ??= hintEl.textContent;
+  hintEl.textContent = "360°-panoraama · Vedä: katso ympärille · Rulla tai nipistys: zoomaa · Esc tai ×: takaisin 3D-malliin";
+  pano.mat.uniforms.tex.value = null; panoLoad.style.display = "grid"; panoLoad.textContent = "Ladataan panoraamaa…";
+  try {
+    const t = await loadPanoTex(PANOS[key]);
+    if (pano.key !== key || !document.body.classList.contains("pano")) return;
+    pano.mat.uniforms.tex.value = t; panoLoad.style.display = "none"; pano.dirty = true;
+  } catch (e) { panoLoad.textContent = "Panoraaman lataus epäonnistui"; }
+}
+function closePano() {
+  if (!document.body.classList.contains("pano")) return;
+  document.body.classList.remove("pano"); if (pano) pano.key = null;
+  setLookMode(lookMode);   // palauttaa 3D-mallin ohjetekstin
+  invalidate();
+}
+document.getElementById("panoClose").onclick = closePano;
+addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("pano")) { e.stopPropagation(); closePano(); } }, true);
 for (const [k, label] of VIEWS) {
   const b = document.createElement("button"); b.textContent = label; b.dataset.k = k;
-  b.onclick = () => goTo(k); box.appendChild(b);
+  b.onclick = () => {
+    if (PANOS[k]) { goTo(k, true); openPano(k); }   // 3D-malli odottaa samassa kohdassa, kun panoraamasta palataan
+    else { closePano(); goTo(k); }
+  };
+  box.appendChild(b);
 }
 controls.addEventListener("start", () => { anim = null; [...box.children].forEach(b => b.classList.remove("on")); });
 goTo("Kamera_drooni_tunturit", true);
+if (PANO_LINK) { const k = PANO_LINK === "sisalta" ? "Kamera_sisalta" : "Kamera_drooni_tunturit"; goTo(k, true); openPano(k); }
 
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); invalidate(); });
 renderer.setAnimationLoop(() => {
