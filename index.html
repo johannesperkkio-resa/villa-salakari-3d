@@ -377,7 +377,7 @@ const draco = new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/thr
 const gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync("talo.glb");
 gltf.scene.traverse(o => {
   if (!o.isMesh) return;
-  if (o.name.startsWith("Hommajarvi")) {
+  if (/^(Hommajarvi|Vuontisjarvi)/.test(o.name)) {
     o.material = new THREE.MeshPhysicalMaterial({ color: 0x0c1418, roughness: 0.0, metalness: 0, envMapIntensity: 1.6 });
     o.receiveShadow = true; return;
   }
@@ -399,7 +399,7 @@ const bb = new THREE.Box3(), cc = new THREE.Vector3(), saunaParts = [];
 gltf.scene.updateMatrixWorld(true);
 // naapurimökit (oma ryhmä "Naapurit", ei siirretä eikä käännetä)
 const isNeighbour = o => { for (let p = o; p; p = p.parent) if (p.name === "Naapurit") return true; return false; };
-gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi") && !isNeighbour(o)) { bb.setFromObject(o).getCenter(cc); if (cc.z > 12) saunaParts.push(o); } });
+gltf.scene.traverse(o => { if (o.isMesh && !/^(Hommajarvi|Vuontisjarvi)/.test(o.name) && !isNeighbour(o)) { bb.setFromObject(o).getCenter(cc); if (cc.z > 12) saunaParts.push(o); } });
 const saunaBox = new THREE.Box3(); saunaParts.forEach(o => saunaBox.expandByObject(o));
 const sc0 = saunaBox.getCenter(new THREE.Vector3()); sc0.y = 0;
 const sauna = new THREE.Group(); sauna.name = "Saunarakennus"; sauna.position.copy(sc0); scene.add(sauna); sauna.updateMatrixWorld(true);
@@ -449,7 +449,7 @@ function applySaunaSize() {
 }
 // päärakennus (kaikki muut rakennusosat): kääntöpiste katon keskellä = origo
 const talo = new THREE.Group(); talo.name = "Paarakennus"; scene.add(talo);
-const taloParts = []; gltf.scene.traverse(o => { if (o.isMesh && !o.name.startsWith("Hommajarvi") && o.parent !== sauna && !isNeighbour(o)) taloParts.push(o); });
+const taloParts = []; gltf.scene.traverse(o => { if (o.isMesh && !/^(Hommajarvi|Vuontisjarvi)/.test(o.name) && o.parent !== sauna && !isNeighbour(o)) taloParts.push(o); });
 taloParts.forEach(o => talo.attach(o));
 const hx = (saunaBox.max.x - saunaBox.min.x) / 2, hz = (saunaBox.max.z - saunaBox.min.z) / 2;
 // maanpinta lähimaaston (2 m) ruudukosta, koordinaatit Blenderin x/y
@@ -472,20 +472,27 @@ function footprintMax(ox, oy, deg) {   // korkein maa rakennuksen alla (siirto o
 // --- pintatekstuurit (Blenderissä proseduraalisesti lasketut) ja valmiiksi laskettu taivasvalo (aoMap, uv-kanava 1)
 const loadT = (f, srgb) => texLoader.loadAsync("data/" + f).then(t => {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; }).catch(() => null);
-const loadAO = f => texLoader.loadAsync("data/" + f).then(t => { t.flipY = false; return t; }).catch(() => null);
-const [tVN, tVC, tPN, tTC, tTN, aoTalo, aoSauna] = await Promise.all([
+// valokartta: lineaarinen taivasvalo sRGB-koodattuna (1 = avoin taivas), purku lineaariseksi näytönohjaimessa
+const loadAO = f => texLoader.loadAsync("data/" + f).then(t => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t; }).catch(() => null);
+const [tVN, tVC, tPN, tTC, tTN, aoTalo, aoSauna, tSC, tSN, tFC, tFN] = await Promise.all([
   loadT("verhous_n.png"), loadT("verhous_c.jpg"), loadT("pelti_n.png"), loadT("terassi_c.jpg", true), loadT("terassi_n.png"),
-  loadAO("valo_talo.jpg"), loadAO("valo_sauna.jpg")]);
-const SURF = { Ulkoverhous_musta_puu: [0, tVN, tVC], Katto_musta_saumapelti: [1, tPN, null], Terassi_vaalea_puu: [2, tTN, tTC] };
+  loadAO("valo_talo.jpg"), loadAO("valo_sauna.jpg"),
+  loadT("sisapuu_c.jpg"), loadT("sisapuu_n.jpg"), loadT("lattia_c.jpg", true), loadT("lattia_n.jpg")]);   // Poly Haven CC0: oak_veneer_01, wood_floor
+// sisäpinnat: 3 = seinät (vaakapaneeli), katto (paneeli lappeen suuntaan) ja lattia (lankku); 4 = kalusteiden puu (pystysyy)
+const SURF = { Ulkoverhous_musta_puu: [0, tVN, tVC], Katto_musta_saumapelti: [1, tPN, null], Terassi_vaalea_puu: [2, tTN, tTC],
+  Sisapinnat_puu: [3, tSN, tSC], "IfcSurfaceStyleRendering-121388": [4, tSN, tSC] };
 function surface(mat, vertical) {
   const sdef = SURF[mat.name]; if (!sdef || !sdef[1]) return;
   const [kind, tN, tC] = sdef;
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, { tN: { value: tN }, tC: { value: tC || tN }, uKind: { value: kind }, uVert: { value: vertical ? 1 : 0 } });
+    Object.assign(sh.uniforms, { tN: { value: tN }, tC: { value: tC || tN }, uKind: { value: kind }, uVert: { value: vertical ? 1 : 0 },
+      tF: { value: tFC || tC || tN }, tFN: { value: tFN || tN } });
     sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vOP; varying vec3 vON;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvOP = position; vON = normal;");
     sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
         varying vec3 vOP; varying vec3 vON; uniform sampler2D tN; uniform sampler2D tC; uniform float uKind; uniform float uVert;
+        uniform sampler2D tF; uniform sampler2D tFN;
+        float sHash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
         uniform mat3 normalMatrix;`)
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec3 sN0 = normalize(vON); vec3 sPert = vec3(0.0); bool sUse = false;
@@ -499,10 +506,30 @@ function surface(mat, vertical) {
           vec3 sT = normalize(vec3(sN0.z, 0.0, -sN0.x)); vec3 sB = normalize(cross(sN0, sT));
           vec2 st = vec2(dot(vOP, sT) / 1.10, dot(vOP, sB) / 0.55);
           vec3 tn = texture2D(tN, st).xyz * 2.0 - 1.0; sPert = sT * tn.x + sB * tn.y; sUse = true;
-        } else if (uKind > 1.5 && sN0.y > 0.6) {                       // terassi: laudat 0,12 m
+        } else if (uKind > 1.5 && uKind < 2.5 && sN0.y > 0.6) {       // terassi: laudat 0,12 m
           vec2 st = vec2(vOP.x, vOP.z) / 0.96;
           vec3 tn = texture2D(tN, st).xyz * 2.0 - 1.0; sPert = vec3(1.0, 0.0, 0.0) * tn.x + vec3(0.0, 0.0, 1.0) * tn.y; sUse = true;
           diffuseColor.rgb = texture2D(tC, st).rgb;
+        } else if (uKind > 2.5 && uKind < 3.5 && sN0.y > 0.6) {       // lattia: lankku (tekstuuri 1,70 m)
+          vec2 st = vOP.xz / 1.70;
+          diffuseColor.rgb = texture2D(tF, st).rgb * vec3(2.1, 2.2, 2.5);   // vaalea lankku (sama kuin skriptit/sisamateriaalit.py FLOOR_GAIN)
+          vec3 tn = texture2D(tFN, st).xyz * 2.0 - 1.0; sPert = vec3(1.0, 0.0, 0.0) * tn.x - vec3(0.0, 0.0, 1.0) * tn.y; sUse = true;
+        } else if (uKind > 2.5) {                                       // sisäpaneelit ja kalusteiden puu
+          vec3 sT = cross(vec3(0.0, 1.0, 0.0), sN0); sT = length(sT) > 0.05 ? normalize(sT) : vec3(1.0, 0.0, 0.0);
+          vec3 sB = normalize(cross(sN0, sT));
+          float ceil0 = sN0.y < -0.2 ? 1.0 : 0.0;
+          float ac = dot(vOP, sT), bc = dot(vOP, sB);
+          // seinä: vaakapaneeli 0,19 m; katto: paneeli lappeen suuntaan 0,095 m (leveydet ARVIO arkkitehdin Visiofy-näkymästä)
+          float across = ceil0 > 0.5 ? ac : bc, along = ceil0 > 0.5 ? bc : ac, h = ceil0 > 0.5 ? 0.095 : 0.19;
+          vec3 aDir = ceil0 > 0.5 ? sT : sB;
+          if (uKind > 3.5) { across = ac; along = vOP.y; h = 100.0; aDir = sT; }   // kalusteet: ei saumoja, pystysyy
+          float bi = floor(across / h), fr = fract(across / h);
+          vec2 st = vec2(fr * h / 1.83 + sHash(bi) * 0.7, along / 3.66 + sHash(bi + 7.0));   // syy venytetty 2x laudan suuntaan
+          diffuseColor.rgb *= mix(1.0, texture2D(tC, st).r * 2.0, 0.6) * (0.93 + 0.14 * sHash(bi + 3.0));   // syyn kontrasti 0,6
+          float e = min(fr, 1.0 - fr) * h, g = smoothstep(0.002, 0.009, e);
+          diffuseColor.rgb *= mix(0.5, 1.0, g);
+          vec3 tn = texture2D(tN, st).xyz * 2.0 - 1.0;
+          sPert = aDir * (fr < 0.5 ? 1.0 : -1.0) * (1.0 - g) * 0.9 + (aDir * tn.x + cross(sN0, aDir) * tn.y) * 0.25; sUse = true;
         }`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         if (sUse) normal = normalize(normalMatrix * normalize(sN0 + sPert * 0.9));`);
@@ -518,8 +545,12 @@ function dress(o, group) {
   if (!matCache.has(key)) {
     const m = o.material.clone();
     surface(m, group === "naapuri");
-    // valokartta vain ulkopinnoille: sisäpinnoilla (ja karmeissa) sen tarkkuus ei riitä, vaan se näkyy ruutukuviona
-    if (ao && ch >= 0 && SURF[m.name]) { const t = ao.clone(); t.channel = ch; m.aoMap = t; m.aoMapIntensity = 1.0; }
+    // valokartan voimakkuus 0,85: pimeimmät sisänurkat eivät mustu (ulkopinnoilla arvo ~1, ei vaikutusta)
+    if (ao && ch >= 0) { const t = ao.clone(); t.channel = ch; m.aoMap = t; m.aoMapIntensity = 0.85; }
+    // keittiön kaapit: arkkitehdin näkymän harmaanvihreä (IFC:n kirkas vihreä näytti muovilta), sävy ARVIO kuvasta
+    if (m.name === "IfcSurfaceStyleRendering-118372") m.color.set(0x41584b);
+    // seinät ja katto: vaalea lämmin kuusi/mänty (ARVIO Visiofy-/Banana-kuvista; sama kuin sisamateriaalit.py WALL_BASE)
+    if (m.name === "Sisapinnat_puu") m.color.setRGB(0.74, 0.60, 0.45, THREE.LinearSRGBColorSpace);
     matCache.set(key, m);
   }
   o.material = matCache.get(key);
@@ -1147,6 +1178,20 @@ goTo("Kamera_drooni_tunturit", true);
 if (PANO_LINK) { const k = PANO_LINK === "sisalta" ? "Kamera_sisalta" : "Kamera_drooni_tunturit"; goTo(k, true); openPano(k); }
 
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); invalidate(); });
+// silmän sopeutuminen: kun kamera on rakennuksen sisällä, valotus nousee (ikkunat palavat puhki kuten valokuvassa)
+const EXPO_OUT = 1.0, EXPO_IN = 2.0;
+// sisällä taivasvalo lämpimämmäksi (sisäpintojen heijastama valo on puun väristä; valokartta on harmaasävy)
+const HEMI = scene.children.find(o => o.isHemisphereLight), HEMI_OUT = HEMI && [HEMI.color.clone(), HEMI.groundColor.clone()];
+const HEMI_IN = [new THREE.Color(0xf2e2cc), new THREE.Color(0x8a6a48)];
+let wasInside = null;
+function interiorBox(grp) {   // sisäpintojen rajat rakennuksen omissa koordinaateissa
+  const b = new THREE.Box3(), inv = grp.matrixWorld.clone().invert(), M = new THREE.Matrix4();
+  grp.traverse(o => { if (o.isMesh && o.material.name === "Sisapinnat_puu") {
+    o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox.clone().applyMatrix4(M.multiplyMatrices(inv, o.matrixWorld))); } });
+  return b.expandByScalar(-0.05);
+}
+const inBoxes = [[talo, interiorBox(talo)], [sauna, interiorBox(sauna)]], camLocal = new THREE.Vector3();
+const isInside = () => inBoxes.some(([g, b]) => !b.isEmpty() && b.containsPoint(g.worldToLocal(camLocal.copy(camera.position))));
 renderer.setAnimationLoop(() => {
   if (anim) {
     let u = Math.min(1, (performance.now() - anim.s) / (anim.dur || 1800)); u = u * u * (3 - 2 * u);
@@ -1158,6 +1203,9 @@ renderer.setAnimationLoop(() => {
   walkStep();
   controls.update();
   clouds.position.copy(camera.position);
+  const inside = isInside(), ex = inside ? EXPO_IN : EXPO_OUT, dEx = ex - renderer.toneMappingExposure;
+  if (HEMI && inside !== wasInside) { wasInside = inside; const c = inside ? HEMI_IN : HEMI_OUT; HEMI.color.copy(c[0]); HEMI.groundColor.copy(c[1]); invalidate(1); }
+  if (Math.abs(dEx) > 0.003) { renderer.toneMappingExposure += dEx * 0.12; invalidate(1); }
   if (redraw > 0) { redraw--; renderer.render(scene, camera); }
 });
 reshadow();
