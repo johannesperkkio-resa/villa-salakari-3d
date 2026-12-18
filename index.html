@@ -850,7 +850,7 @@ let measuring = false;
 }
 
 // --- riukuaidat oman tontin itä- ja länsirajalla (asiakkaan toive). Rajat MML:n kiinteistöjaotuksen vektoriaineistosta (data/mml_tontit.json),
-// rakenne perinteinen lappilainen riukuaita, mitat ARVIO: tolppapari 1,8 m välein, vinot riu'ut 0,4 m välein noin 40° kulmassa, korkeus n. 1,4 m
+// rakenne perinteinen lappilainen riukuaita, mitat ARVIO: tolppapari 1,8 m välein, vinot riu'ut 0,4 m välein noin 25° kulmassa (3,6 m), korkeus n. 1,5 m
 {
   // MML:n kiinteistöjaotuksen vektoriaineisto (palsta 47-403-16-2, rajamerkit 29/22 itä, 62/73 länsi, tarkkuus 0,1 m)
   const RAJAT = [[[11.53, 25.08], [9.74, -30.16]], [[-29.35, -29.40], [-28.39, 27.29]]];   // itäraja, länsiraja (Blenderin x/y)
@@ -862,7 +862,8 @@ let measuring = false;
       const x = x0 + ux * d + nx * 0.07 * sgn, y = y0 + uy * d + ny * 0.07 * sgn;
       tolpat.push({ a: B(x, y, ground(x, y) - 0.2), b: B(x + nx * 0.03 * sgn, y + ny * 0.03 * sgn, ground(x, y) + 1.65 + rr() * 0.15), r: 0.045 });
     }
-    const len = 2.4, ang = THREE.MathUtils.degToRad(40), run = len * Math.cos(ang), rise = len * Math.sin(ang);
+    // 18.12.2026 Johannes: loivempi kulma ja pidemmät riu'ut (oli 40° / 2,4 m), yläpää edelleen n. 1,5 m
+    const len = 3.6, ang = THREE.MathUtils.degToRad(25), run = len * Math.cos(ang), rise = len * Math.sin(ang);
     for (let d = 0; d + run <= L; d += 0.4) {                                          // riu'ut nojaavat edelliseen ja tolppiin
       const xa = x0 + ux * d, ya = y0 + uy * d, xb = xa + ux * run, yb = ya + uy * run, j = (rr() - 0.5) * 0.04;
       riuut.push({ a: B(xa + nx * j, ya + ny * j, ground(xa, ya) + 0.05), b: B(xb - nx * j, yb - ny * j, ground(xa, ya) + 0.05 + rise), r: 0.035 + rr() * 0.01 });
