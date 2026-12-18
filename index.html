@@ -375,6 +375,12 @@ tBtn.onclick = () => { const on = !(KR ? kRajat.visible : rajat.visible); if (KR
 // --- talo, sauna ja järvi (arkkitehdin IFC-malli Blenderin kautta)
 const draco = new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
 const gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync("talo.glb");
+// saunarakennuksen löylyhuoneen kiuas, lauteet ja saunavalon nauhat (oma tiedosto, ei valokarttaa);
+// lisätään samaan kohtaukseen, jolloin ne siirtyvät saunarakennuksen mukana
+try {
+  const kal = await new GLTFLoader().setDRACOLoader(draco).loadAsync("sauna_kalusteet.glb");
+  [...kal.scene.children].forEach(c => gltf.scene.add(c));
+} catch (e) { console.warn("sauna_kalusteet.glb puuttuu", e); }
 gltf.scene.traverse(o => {
   if (!o.isMesh) return;
   if (/^(Hommajarvi|Vuontisjarvi)/.test(o.name)) {
